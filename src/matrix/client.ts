@@ -13,6 +13,12 @@ const SYNC_DB = 'myna-sync';
 const CRYPTO_PREFIX = 'myna-crypto';
 
 let current: MatrixClient | null = null;
+/** Why end-to-end encryption failed to start, if it did (the app then runs without it). */
+let cryptoStartError: string | null = null;
+
+export function getCryptoStartError(): string | null {
+  return cryptoStartError;
+}
 
 export function getClient(): MatrixClient | null {
   return current;
@@ -114,10 +120,20 @@ async function doStart(session: Session): Promise<MatrixClient> {
   }
 
   try {
-    await client.initRustCrypto({ cryptoDatabasePrefix: CRYPTO_PREFIX });
+    try {
+      await client.initRustCrypto({ cryptoDatabasePrefix: CRYPTO_PREFIX });
+    } catch (err) {
+      // A crypto store left behind by an earlier login (older Myna forgot to delete it on logout)
+      // belongs to a device that no longer exists; this session needs its own.
+      if (!(err instanceof Error && err.message.includes("doesn't match the account in the constructor"))) throw err;
+      console.warn('Removing a crypto store of an old session', err.message);
+      await deleteCryptoStore();
+      await client.initRustCrypto({ cryptoDatabasePrefix: CRYPTO_PREFIX });
+    }
   } catch (err) {
     // The app stays usable for unencrypted (most bridged) rooms if crypto fails to start.
     console.error('Šifrování se nepodařilo spustit', err);
+    cryptoStartError = err instanceof Error ? err.message : String(err);
   }
 
   await client.startClient({
@@ -165,8 +181,22 @@ export async function logout(): Promise<void> {
   }
   removeRetryListeners();
   client?.stopClient();
-  await client?.clearStores().catch(() => undefined);
+  await client?.clearStores({ cryptoDatabasePrefix: CRYPTO_PREFIX }).catch(() => undefined);
+  await deleteCryptoStore();
   current = null;
   clearSecretStorageKeyCache();
   clearSession();
+}
+
+/** Deletes Myna's rust crypto databases (works without a running client). */
+async function deleteCryptoStore(): Promise<void> {
+  await Promise.all(
+    [`${CRYPTO_PREFIX}::matrix-sdk-crypto`, `${CRYPTO_PREFIX}::matrix-sdk-crypto-meta`].map(
+      (name) =>
+        new Promise<void>((resolve) => {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => resolve();
+        }),
+    ),
+  );
 }

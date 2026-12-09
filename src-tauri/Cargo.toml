@@ -24,8 +24,10 @@ tauri-plugin-log = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2"] }
-tokio = { version = "1", features = ["fs", "sync", "time", "macros", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2", "json"] }
+tokio = { version = "1", features = ["fs", "sync", "time", "macros", "io-util", "net"] }
+base64 = "0.22"
+getrandom = "0.3"
 sha2 = "0.10"
 hex = "0.4"
 
@@ -49,6 +51,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
   "UNNotificationAttachment",
   "UNNotificationContent",
   "UNNotificationRequest",
+  "UNNotificationResponse",
   "UNNotificationSound",
   "UNNotificationTrigger",
   "UNUserNotificationCenter",

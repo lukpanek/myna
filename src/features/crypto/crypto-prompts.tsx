@@ -1,9 +1,12 @@
 import { CryptoEvent, type VerificationRequest, VerificationPhase } from 'matrix-js-sdk/lib/crypto-api';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
+import { isWindowFocused, showNotification } from '@/lib/native';
 import { useEmitterEvent, useMatrixClient } from '@/matrix/context';
 import { setSecretStorageKeyPrompt } from '@/matrix/secret-storage';
+import { useSettings } from '@/store/settings';
 import { useCryptoUi } from './crypto-store';
 import { RecoveryKeyDialog } from './recovery-key-dialog';
 import { VerificationDialog } from './verification-dialog';
@@ -83,6 +86,7 @@ export function CryptoPrompts() {
       current && current.phase !== VerificationPhase.Done && current.phase !== VerificationPhase.Cancelled;
     if (busy) return;
     useCryptoUi.setState({ verification: request });
+    notifyVerificationRequest(client, request);
   });
 
   return (
@@ -90,5 +94,20 @@ export function CryptoPrompts() {
       <RecoveryKeyDialog />
       <VerificationDialog />
     </>
+  );
+}
+
+/** The request dialog waits in the app; a system notification brings the user to it. */
+function notifyVerificationRequest(client: MatrixClient, request: VerificationRequest) {
+  if (isWindowFocused() || request.initiatedByMe) return;
+  const settings = useSettings.getState().notifications;
+  if (!settings.enabled) return;
+  const user = client.getUser(request.otherUserId)?.displayName || request.otherUserId;
+  const title = request.isSelfVerification
+    ? t('crypto.incomingSelfTitle', { device: t('crypto.otherDevice') })
+    : t('crypto.incomingUserTitle', { user });
+  const body = request.isSelfVerification ? t('crypto.incomingSelf') : t('crypto.incomingUser');
+  showNotification({ title, body, sound: settings.sound }).catch((err) =>
+    console.warn('Notifikaci se nepodařilo zobrazit', err),
   );
 }

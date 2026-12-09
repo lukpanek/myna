@@ -19,6 +19,7 @@ export default defineMessages({
     emoji: 'Emoji',
     mention: 'Zmínit',
     send: 'Odeslat',
+    stop: 'Zastavit agenta',
     saveEdit: 'Uložit úpravu',
     notifyRoom: 'Upozorní všechny v místnosti',
 
@@ -80,6 +81,7 @@ export default defineMessages({
     emoji: 'Emoji',
     mention: 'Spomenúť',
     send: 'Odoslať',
+    stop: 'Zastaviť agenta',
     saveEdit: 'Uložiť úpravu',
     notifyRoom: 'Upozorní všetkých v miestnosti',
 
@@ -137,6 +139,7 @@ export default defineMessages({
     emoji: 'Emoji',
     mention: 'Mention',
     send: 'Send',
+    stop: 'Stop the agent',
     saveEdit: 'Save edit',
     notifyRoom: 'Notify everyone in this room',
 

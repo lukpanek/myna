@@ -4,10 +4,12 @@ import 'dayjs/locale/sk';
 import { type LanguagePref, useSettings } from '@/store/settings';
 import type { Locale, Message } from './define';
 import activity from './messages/activity';
+import agents from './messages/agents';
 import app from './messages/app';
 import bridges from './messages/bridges';
 import common from './messages/common';
 import composer from './messages/composer';
+import contacts from './messages/contacts';
 import crypto from './messages/crypto';
 import desktop from './messages/desktop';
 import details from './messages/details';
@@ -16,6 +18,7 @@ import later from './messages/later';
 import matrix from './messages/matrix';
 import newChat from './messages/newChat';
 import notifications from './messages/notifications';
+import people from './messages/people';
 import room from './messages/room';
 import search from './messages/search';
 import settings from './messages/settings';
@@ -45,6 +48,9 @@ const catalogs = {
   newChat,
   later,
   activity,
+  contacts,
+  people,
+  agents,
 };
 
 type Catalogs = typeof catalogs;

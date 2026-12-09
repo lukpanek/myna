@@ -12,11 +12,12 @@ import { type MessageKey, t } from '@/i18n';
  * Per-room notification level, stored as standard Matrix push rules so it syncs
  * to every client (and to push on phones):
  *  - `all`:      room rule with notify + sound
+ *  - `silent`:   room rule with notify only (no sound or vibration on phones; mentions still sound)
  *  - `mentions`: room rule with no actions (only mentions/keywords notify)
  *  - `mute`:     override rule with no actions
  *  - `default`:  no room-specific rule; account defaults and app network defaults apply
  */
-export type NotifyLevel = 'default' | 'all' | 'mentions' | 'mute';
+export type NotifyLevel = 'default' | 'all' | 'silent' | 'mentions' | 'mute';
 
 function findRule(rules: IPushRule[] | undefined, roomId: string): IPushRule | undefined {
   return rules?.find((r) => r.rule_id === roomId);
@@ -39,7 +40,8 @@ export function getNotifyLevel(client: MatrixClient, roomId: string): NotifyLeve
   if (override && isMuteRule(override, roomId)) return 'mute';
   const roomRule = findRule(global?.room, roomId);
   if (roomRule?.enabled) {
-    return roomRule.actions.includes(PushRuleActionName.Notify) ? 'all' : 'mentions';
+    if (!roomRule.actions.includes(PushRuleActionName.Notify)) return 'mentions';
+    return roomRule.actions.some((a) => typeof a === 'object' && a.set_tweak === TweakName.Sound) ? 'all' : 'silent';
   }
   return 'default';
 }
@@ -60,6 +62,8 @@ export async function setNotifyLevel(client: MatrixClient, roomId: string, level
     });
   } else if (level === 'mentions') {
     await client.addPushRule('global', PushRuleKind.RoomSpecific, roomId, { actions: [] });
+  } else if (level === 'silent') {
+    await client.addPushRule('global', PushRuleKind.RoomSpecific, roomId, { actions: [PushRuleActionName.Notify] });
   } else if (level === 'all') {
     await client.addPushRule('global', PushRuleKind.RoomSpecific, roomId, {
       actions: [PushRuleActionName.Notify, { set_tweak: TweakName.Sound, value: 'default' }],
@@ -67,11 +71,12 @@ export async function setNotifyLevel(client: MatrixClient, roomId: string, level
   }
 }
 
-export const NOTIFY_LEVELS: NotifyLevel[] = ['default', 'all', 'mentions', 'mute'];
+export const NOTIFY_LEVELS: NotifyLevel[] = ['default', 'all', 'silent', 'mentions', 'mute'];
 
 const NOTIFY_LEVEL_KEYS: Record<NotifyLevel, MessageKey> = {
   default: 'matrix.notifyDefault',
   all: 'matrix.notifyAll',
+  silent: 'matrix.notifySilent',
   mentions: 'matrix.notifyMentions',
   mute: 'matrix.notifyMute',
 };

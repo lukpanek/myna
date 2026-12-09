@@ -14,7 +14,7 @@ structure; it lists module contracts and UX rules.
 - Bridges: networks are detected from `m.bridge` state; bridge login uses the
   mautrix bridgev2 provisioning API (`/_matrix/provision/v3`).
 - Native side (`src-tauri/`): `media://` protocol (authenticated media + disk
-  cache), cookie login webview, notifications.
+  cache), `favicon://` (link site icons), cookie login webview, notifications.
 - macOS notifications need a signed bundle: `pnpm tauri dev` runs the binary inside
   `target/debug/Myna Dev.app` (`src-tauri/scripts/dev-runner.sh`). With
   `src-tauri/profiles/myna-dev.provisionprofile` (gitignored, team MNV3XN75FD) it is signed with

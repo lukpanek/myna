@@ -1,6 +1,11 @@
+mod account_oauth;
 mod cookie_login;
+mod favicon;
+mod mcp_oauth;
 mod media;
 mod notifications;
+mod summary;
+mod transcribe;
 #[cfg(desktop)]
 mod tray;
 mod window;
@@ -44,6 +49,10 @@ pub fn run() {
     .plugin(tauri_plugin_os::init())
     .plugin(window::navigation_guard())
     .manage(media::MediaState::default())
+    .manage(favicon::FaviconState::default())
+    .register_asynchronous_uri_scheme_protocol(favicon::SCHEME, |ctx, request, responder| {
+      favicon::handle(ctx.app_handle().clone(), request, responder);
+    })
     .register_asynchronous_uri_scheme_protocol(media::SCHEME, |ctx, request, responder| {
       media::handle(ctx.app_handle().clone(), request, responder);
     })
@@ -51,8 +60,17 @@ pub fn run() {
       media::set_media_session,
       media::clear_media_session,
       cookie_login::open_cookie_login,
+      mcp_oauth::mcp_oauth,
+      mcp_oauth::mcp_oauth_cancel,
+      account_oauth::account_oauth_listen,
+      account_oauth::account_oauth_wait,
+      account_oauth::account_oauth_cancel,
       notifications::notification_permission,
       notifications::native_notify,
+      notifications::install_notification_sound,
+      transcribe::transcribe_audio,
+      summary::summary_status,
+      summary::summarize_messages,
       window::set_web_inspector,
       window::title_bar_mouse_down,
       #[cfg(desktop)]
@@ -69,6 +87,8 @@ pub fn run() {
       }
       window::create_main(app.handle())?;
       media::init(app.handle());
+      favicon::init(app.handle());
+      notifications::init(app.handle());
       #[cfg(target_os = "macos")]
       window::disable_app_nap();
       #[cfg(desktop)]

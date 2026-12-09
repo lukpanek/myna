@@ -1,0 +1,121 @@
+# Copy to agent.toml (gitignored). API keys come from env vars, never from this file.
+# Docker: mount it as /data/agent.toml and set data_dir = "/data".
+#
+# Env vars: SYNAPSE_ADMIN_TOKEN (access token of a Synapse admin), CERIT_API_KEY,
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+
+data_dir = "data"
+default_provider = "cerit"
+# Your time zone: the time agents see, schedules of tasks and reminders.
+timezone = "Europe/Prague"
+
+# Web search for CERIT agents (Claude agents use Claude Code's own web search). Optional;
+# without it they can still read pages by URL.
+# [search]
+# kind = "searxng"
+# url = "https://searx.example.cz"
+# or: kind = "brave" (key in env BRAVE_API_KEY)
+
+# Speech to text for voice messages sent from other clients (Myna attaches its own on-device
+# transcript). Any OpenAI-compatible /audio/transcriptions endpoint. Optional.
+# [transcription]
+# base_url = "https://llm.ai.e-infra.cz/v1"
+# model = "whisper-large-v3"
+# api_key_env = "CERIT_API_KEY"
+# language = "cs"
+
+# Profiles of the people you chat with (who they are, facts, open promises), shown in Myna's chat
+# details and used by agents. Written every night, only for people with enough two-way conversation
+# (or a favourite chat); anyone else when you press "Generate" in Myna. Needs your chats connected.
+# All keys optional, these are the defaults.
+# [people]
+# enabled = true
+# hour = 3                 # local time of the nightly run
+# max_per_night = 15
+# days = 30                # activity window
+# min_messages = 10        # messages in the window, both sides
+# min_owner_messages = 3   # of those from you
+# min_new_messages = 4     # new messages before an existing profile is rewritten
+# provider = "claude"      # default: default_provider
+# model = "claude-haiku-5-5"
+
+[matrix]
+homeserver = "https://matrix.example.cz"
+server_name = "example.cz"
+# The only user the agents listen to.
+owner = "@you:example.cz"
+# manager = "myna-agents"
+# admin_token_env = "SYNAPSE_ADMIN_TOKEN"
+
+[providers.cerit]
+kind = "openai"
+name = "CERIT AI"
+host = "llm.ai.e-infra.cz"
+base_url = "https://llm.ai.e-infra.cz/v1"
+api_key_env = "CERIT_API_KEY"
+# Check what the key can use: curl -H "Authorization: Bearer $CERIT_API_KEY" https://llm.ai.e-infra.cz/v1/models
+models = ["gpt-oss-120b"]
+# Set for a model that takes images (the default for OpenAI-compatible providers is no).
+# vision = true
+
+[providers.claude]
+# Claude on your own subscription (Pro/Max) through the official Claude Code CLI.
+# Setup on the server: install Claude Code, run `claude setup-token` (on any machine with a
+# browser), put the printed token into the service env as CLAUDE_CODE_OAUTH_TOKEN.
+# Agents share the subscription's usage limits with your own Claude Code use.
+kind = "claude-code"
+name = "Claude"
+host = "api.anthropic.com"
+models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+effort = "high"
+
+# Alternative: Claude API with a Console key, billed per token instead of the subscription.
+# [providers.claude-api]
+# kind = "anthropic"
+# name = "Claude API"
+# host = "api.anthropic.com"
+# api_key_env = "ANTHROPIC_API_KEY"
+# models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+# effort = "high"
+
+# The owner's Google account: Gmail and Google Calendar for the agents. Optional.
+# Shortcut: scripts/setup-oauth.sh google (guided) / scripts/setup-oauth.sh microsoft (automatic)
+# fill in both sections below for you.
+# Myna signs in through a loopback redirect on the owner's machine, the service keeps the tokens
+# (data/accounts.json). Setup at https://console.cloud.google.com:
+#   1. APIs & Services → Library: enable the Gmail API and the Google Calendar API.
+#   2. OAuth consent screen (Google Auth Platform): External, add your address as a test user,
+#      Data access: gmail.readonly, gmail.send, calendar. Then set the app "In production"
+#      (unverified, you click through a warning once); in "Testing" refresh tokens die after 7 days.
+#   3. Clients → Create client → Desktop app. Put the client id here, the secret into the env
+#      var below (Google treats desktop secrets as non-confidential, keep it out of git anyway).
+#   4. Mobile Myna (optional): another client of type iOS, bundle ID app.myna.ios. It has no
+#      secret; the phone redirects to com.googleusercontent.apps.<id>:/oauth2redirect.
+# [google]
+# client_id = "1234567890-abc.apps.googleusercontent.com"
+# client_secret_env = "GOOGLE_CLIENT_SECRET"
+# mobile_client_id = "1234567890-ios.apps.googleusercontent.com"
+
+# The owner's Microsoft account: Outlook mail and calendar (Microsoft 365 or outlook.com). Optional.
+# Setup at https://entra.microsoft.com → App registrations → New registration:
+#   - Supported account types: "Accounts in any organizational directory and personal Microsoft
+#     accounts" (or only your organization, then set tenant below).
+#   - Redirect URI: platform "Public client/native (mobile & desktop)", http://localhost/callback
+#   - Authentication → Allow public client flows: Yes.
+#   - API permissions (delegated, Microsoft Graph): User.Read, Mail.Read, Mail.Send,
+#     Calendars.ReadWrite, offline_access. A work tenant may need admin consent.
+# No client secret for a public client.
+# [microsoft]
+# client_id = "00000000-0000-0000-0000-000000000000"
+# tenant = "common"    # or "organizations", "consumers", a tenant id
+# client_secret_env = "MICROSOFT_CLIENT_SECRET"   # only for a confidential ("Web") app
+# mobile_redirect_uri = "myna://oauth/microsoft"  # mobile Myna; add it as a second redirect URI
+
+# Slack: the owner's workspaces (agents' slack.read / slack.send switches). A Slack app with PKCE
+# turned on (public client, no secret), user scopes only (channels/groups/im/mpim :read +
+# :history, users:read, search:read, chat:write) and the redirect URL below; Slack matches the
+# port, Myna listens exactly there. `scripts/setup-oauth.sh slack` creates it from a manifest.
+# Apps installed only in the workspace they were created in are "internal": normal rate limits.
+# [slack]
+# client_id = "1234567890.1234567890123"
+# redirect_uri = "http://localhost:53682/callback"

@@ -35,7 +35,11 @@ function keepPanelAcrossRooms(panel: RightPanel): RightPanel {
 }
 
 /** Full-page screens that replace the room view. */
-export type Page = 'chat' | 'activity' | 'bridges';
+export type Page = 'chat' | 'activity' | 'bridges' | 'contacts' | 'promises' | 'agents';
+
+/** Pages that replace both the sidebar and the room view. */
+export const isFullPage = (page: Page) =>
+  page === 'bridges' || page === 'contacts' || page === 'promises' || page === 'agents';
 export type SidebarTab = 'chats' | 'requests';
 
 /** Opens a member's profile in the right panel; the back arrow returns to details or the thread. */
@@ -48,7 +52,7 @@ export function openUserProfile(userId: string) {
 /** Opens message search; the open chat by default, all chats when none is open. */
 export function openSearch(scope?: SearchScope, query?: string) {
   const { roomId, page, setRightPanel, setPage } = useUi.getState();
-  if (page === 'bridges') setPage('chat');
+  if (isFullPage(page)) setPage('chat');
   setRightPanel({ kind: 'search', scope: scope ?? (roomId ? 'room' : 'all'), query });
 }
 

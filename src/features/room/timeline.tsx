@@ -12,7 +12,7 @@ import {
   ThreadEvent,
   TimelineWindow,
 } from 'matrix-js-sdk';
-import { ArrowDown, Loader2, X } from 'lucide-react';
+import { ArrowDown, Loader2, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
@@ -29,6 +29,7 @@ import { useUi } from '@/store/ui';
 import { TimelineContext, type TimelineContextValue } from './timeline-context';
 import { MessageContextMenu, TimelineSections } from './timeline-sections';
 import { buildSections, type DaySection, isPending, isVisibleEvent, mediaEvents } from './timeline-utils';
+import { SUMMARY_MIN_MESSAGES, UnreadSummaryCard, unreadMessages, useSummariesSupported } from './unread-summary';
 
 const WINDOW_LIMIT = 400;
 const INITIAL_SIZE = 60;
@@ -145,6 +146,8 @@ export function Timeline({ room }: { room: Room }) {
   const [marker] = useState(() => computeMarker(room, me, snapshot.events));
   const [markerAbove, setMarkerAbove] = useState(!!marker?.aboveWindow);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [summaryEvents, setSummaryEvents] = useState<MatrixEvent[] | null>(null);
+  const summariesSupported = useSummariesSupported();
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [busy, setBusy] = useState<{ back: boolean; fwd: boolean; jump: boolean }>({
@@ -545,7 +548,9 @@ export function Timeline({ room }: { room: Room }) {
     [],
   );
 
-  const showBanner = !!marker && !bannerDismissed && markerAbove && marker.count > 0;
+  const showBanner = !!marker && !bannerDismissed && markerAbove && marker.count > 0 && !summaryEvents;
+  const canSummarize = summariesSupported && !!marker && marker.count >= SUMMARY_MIN_MESSAGES;
+  const summarize = () => setSummaryEvents(unreadMessages(snapshotRef.current.events, marker?.afterId ?? null, me));
 
   return (
     <TimelineContext.Provider value={ctx}>
@@ -556,6 +561,19 @@ export function Timeline({ room }: { room: Room }) {
               <button type="button" onClick={jumpToMarker} className="font-medium text-primary hover:underline">
                 {t('room.newMessagesCount', { count: marker.count })}
               </button>
+              {canSummarize && (
+                <>
+                  <span className="text-muted-foreground">·</span>
+                  <button
+                    type="button"
+                    onClick={summarize}
+                    className="flex items-center gap-1 rounded-full px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <Sparkles className="size-3" />
+                    {t('room.summarize')}
+                  </button>
+                </>
+              )}
               <span className="text-muted-foreground">·</span>
               <button
                 type="button"
@@ -567,6 +585,10 @@ export function Timeline({ room }: { room: Room }) {
               </button>
             </div>
           </div>
+        )}
+
+        {summaryEvents && (
+          <UnreadSummaryCard room={room} events={summaryEvents} onClose={() => setSummaryEvents(null)} />
         )}
 
         <MessageContextMenu room={room} findEvent={findEvent}>
@@ -583,7 +605,12 @@ export function Timeline({ room }: { room: Room }) {
               ) : (
                 <RoomStart room={room} />
               )}
-              <TimelineSections room={room} sections={sections} highlightId={highlightId} />
+              <TimelineSections
+                room={room}
+                sections={sections}
+                highlightId={highlightId}
+                onSummarize={canSummarize ? summarize : undefined}
+              />
               {!snapshot.liveEnd && (
                 <div className="flex h-12 items-center justify-center text-muted-foreground">
                   {busy.fwd && <Loader2 className="size-4 animate-spin" />}

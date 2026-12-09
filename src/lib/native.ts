@@ -2,7 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useEffect } from 'react';
-import { isCustomSound, playNotificationSound } from '@/features/notifications/sounds';
+import {
+  type CustomSoundId,
+  isCustomSound,
+  playNotificationSound,
+  renderNotificationSound,
+} from '@/features/notifications/sounds';
 import { unreadTotals } from '@/features/shell/room-filters';
 import { t } from '@/i18n';
 import { useMatrixClient } from '@/matrix/context';
@@ -23,6 +28,39 @@ const BADGE_THROTTLE = 500;
 
 let focused = typeof document === 'undefined' ? true : document.hasFocus();
 let lastNotification: { roomId: string; eventId?: string; at: number } | null = null;
+/** macOS .app: notifications go through UNUserNotificationCenter (see notifications.rs). */
+let nativeNotifications = false;
+let notificationClickHandler = (roomId: string, eventId?: string) => useUi.getState().openRoom(roomId, { eventId });
+
+/** What a click on a message notification opens; set once the Matrix client is around. */
+export function setNotificationClickHandler(handler: (roomId: string, eventId?: string) => void): () => void {
+  notificationClickHandler = handler;
+  return () => {
+    if (notificationClickHandler === handler) {
+      notificationClickHandler = (roomId, eventId) => useUi.getState().openRoom(roomId, { eventId });
+    }
+  };
+}
+
+/** macOS reports the click itself (`notification-click` from notifications.rs). */
+export function listenNotificationClicks(): () => void {
+  if (!isTauri) return () => {};
+  let unlisten: (() => void) | undefined;
+  let disposed = false;
+  void import('@tauri-apps/api/event').then(({ listen }) =>
+    listen<{ roomId: string; eventId?: string }>('notification-click', ({ payload }) => {
+      lastNotification = null;
+      notificationClickHandler(payload.roomId, payload.eventId ?? undefined);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    }),
+  );
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
 let mediaSessionClient: MatrixClient | null = null;
 
 export function isWindowFocused(): boolean {
@@ -38,11 +76,11 @@ function setMediaSession(client: MatrixClient) {
   );
 }
 
-/** The desktop plugin has no click callback: focusing the app shortly after a notification counts as a click. */
+/** The desktop plugin (Windows, Linux, unbundled macOS) has no click callback: focusing the app shortly after a notification counts as a click. */
 function onFocusGained() {
   const n = lastNotification;
   lastNotification = null;
-  if (n && Date.now() - n.at < NOTIFICATION_CLICK_WINDOW) useUi.getState().openRoom(n.roomId, { eventId: n.eventId });
+  if (n && Date.now() - n.at < NOTIFICATION_CLICK_WINDOW) notificationClickHandler(n.roomId, n.eventId);
 }
 
 function externalHref(target: EventTarget | null): string | null {
@@ -242,6 +280,7 @@ export function requestNotificationPermission(): Promise<boolean> {
       if (isTauri) {
         // macOS .app: UNUserNotificationCenter (shows the system prompt). null = plugin path.
         const native = await invoke<boolean | null>('notification_permission');
+        nativeNotifications = native !== null;
         if (native !== null) return native;
         const { isPermissionGranted, requestPermission } = await import('@tauri-apps/plugin-notification');
         if (await isPermissionGranted()) return true;
@@ -266,6 +305,27 @@ function soundName(): string {
   return 'message-new-instant';
 }
 
+const installedSounds = new Map<string, Promise<boolean>>();
+
+/** Renders the custom sound for macOS to play with the notification; `null` = play it in the app. */
+async function notificationSoundFile(id: CustomSoundId, volume: number): Promise<string | null> {
+  if (!nativeNotifications) return null;
+  const name = `myna-${id}-${Math.round(volume)}.wav`;
+  let installed = installedSounds.get(name);
+  if (!installed) {
+    installed = (async () => {
+      const wav = await renderNotificationSound(id, volume);
+      if (!wav) return false;
+      return invoke<boolean>('install_notification_sound', wav, { headers: { 'x-name': name } });
+    })().catch((err) => {
+      console.warn('Zvuk notifikace se nepodařilo připravit', err);
+      return false;
+    });
+    installedSounds.set(name, installed);
+  }
+  return (await installed) ? name : null;
+}
+
 /** `media://` path of the chat avatar; the native side reads it from the media cache. */
 function notificationImage(mxc: string | undefined): string | undefined {
   const thumb = mxc ? thumbnailPath(mxc, 80) : null;
@@ -285,7 +345,8 @@ export interface NotificationSender {
 export async function showNotification(o: {
   title: string;
   body: string;
-  roomId: string;
+  /** Chat to open on click; `undefined` = just bring the app forward. */
+  roomId?: string;
   /** Event to jump to when the notification is clicked. */
   eventId?: string;
   sound: boolean;
@@ -294,17 +355,21 @@ export async function showNotification(o: {
   sender?: NotificationSender;
 }): Promise<void> {
   if (!(await requestNotificationPermission())) return;
-  // Custom sounds play in the app; the OS notification itself stays silent.
+  // Custom sounds ride along with the macOS notification, so Focus mutes them. Elsewhere
+  // they play in the app and the OS notification itself stays silent.
   const { soundId, soundVolume } = useSettings.getState().notifications;
   const custom = o.sound && isCustomSound(soundId);
-  const systemSound = o.sound && !custom;
-  if (custom) void playNotificationSound(soundId, soundVolume).catch(() => undefined);
+  const soundFile = custom ? await notificationSoundFile(soundId, soundVolume) : null;
+  const systemSound = o.sound && (!custom || !!soundFile);
+  if (custom && !soundFile) void playNotificationSound(soundId, soundVolume).catch(() => undefined);
   if (isTauri) {
     const sent = await invoke<boolean>('native_notify', {
       title: o.title,
       body: o.body,
       sound: systemSound,
+      soundFile,
       group: o.roomId,
+      eventId: o.eventId,
       image: notificationImage(o.avatarMxc),
       sender: o.sender && {
         id: o.sender.id,
@@ -317,13 +382,15 @@ export async function showNotification(o: {
       const { sendNotification } = await import('@tauri-apps/plugin-notification');
       sendNotification({ title: o.title, body: o.body, sound: systemSound ? soundName() : undefined });
     }
-    lastNotification = isWindowFocused() ? null : { roomId: o.roomId, eventId: o.eventId, at: Date.now() };
+    const { roomId } = o;
+    lastNotification =
+      sent || isWindowFocused() || !roomId ? null : { roomId, eventId: o.eventId, at: Date.now() };
     return;
   }
   const n = new Notification(o.title, { body: o.body, silent: !systemSound, tag: o.roomId });
   n.onclick = () => {
     window.focus();
-    useUi.getState().openRoom(o.roomId, { eventId: o.eventId });
+    if (o.roomId) notificationClickHandler(o.roomId, o.eventId);
     n.close();
   };
 }
@@ -337,21 +404,111 @@ export async function openExternal(url: string): Promise<void> {
   window.open(url, '_blank', 'noopener');
 }
 
+/** Voice message transcripts run on-device through the macOS Speech framework. */
+export const transcriptionSupported = isTauri && isMac;
+
+/**
+ * Transcribes an audio file on-device (macOS 26+). Rejects with a code:
+ * `unsupported-os`, `unsupported-locale` or `failed: <reason>`.
+ */
+export function transcribeAudio(bytes: ArrayBuffer, mimetype: string | undefined, locale: string): Promise<string> {
+  return invoke('transcribe_audio', new Uint8Array(bytes), {
+    headers: { 'x-mimetype': mimetype ?? '', 'x-locale': locale },
+  });
+}
+
 /**
  * Opens the network's login page in a separate window and resolves with the
- * requested cookies once they all exist. `null` = the user closed the window.
+ * requested cookies once they all exist and `extractJs` (the bridge's page script,
+ * if any) has resolved with its values. `null` = the user closed the window.
  */
 export async function cookieLogin(o: {
   url: string;
   userAgent?: string;
   cookies: { name: string; domain?: string }[];
+  extractJs?: string;
   title: string;
-}): Promise<Record<string, string> | null> {
+}): Promise<{ cookies: Record<string, string>; extracted: Record<string, string> } | null> {
   if (!isTauri) return null;
-  return invoke<Record<string, string> | null>('open_cookie_login', {
+  return invoke('open_cookie_login', {
     url: o.url,
     userAgent: o.userAgent ?? null,
     cookies: o.cookies,
+    extractJs: o.extractJs ?? null,
     title: o.title,
   });
+}
+
+export type McpSignIn =
+  | { kind: 'none' }
+  | {
+      kind: 'oauth';
+      access_token: string;
+      refresh_token?: string | null;
+      expires_in?: number | null;
+      token_endpoint: string;
+      client_id: string;
+      client_secret?: string | null;
+      resource: string;
+    };
+
+/** OAuth sign-in to a remote MCP server needs the desktop app (loopback redirect). */
+export const mcpSignInSupported = isTauri;
+
+/**
+ * Signs in to an MCP server in the browser (OAuth with a loopback redirect). Resolves with
+ * `{ kind: 'none' }` when the server needs no sign-in. Rejects with `code: detail`, codes:
+ * `bad_url`, `network`, `not_mcp`, `no_oauth`, `no_registration`, `browser`, `cancelled`,
+ * `timeout`, `denied`, `token`.
+ */
+export function mcpSignIn(serverUrl: string, page: { title: string; text: string }): Promise<McpSignIn> {
+  return invoke('mcp_oauth', { serverUrl, pageTitle: page.title, pageText: page.text });
+}
+
+export function cancelMcpSignIn() {
+  if (isTauri) void invoke('mcp_oauth_cancel').catch(() => {});
+}
+
+/**
+ * Google / Microsoft / Slack sign-in for the agent service (src-tauri/src/account_oauth.rs): starts
+ * the loopback listener and returns its redirect URI. `host` is the one the provider has
+ * registered; `port` the one port it accepts (Slack), else a free one.
+ */
+export function accountSignInListen(host: '127.0.0.1' | 'localhost', port?: number): Promise<string> {
+  return invoke('account_oauth_listen', { host, port: port ?? null });
+}
+
+/**
+ * Opens the service's authorization URL in the browser and resolves with the code from the
+ * redirect. Rejects with `code: detail` like `mcpSignIn` (`bad_url`, `browser`, `cancelled`,
+ * `timeout`, `denied`, `network`).
+ */
+export function accountSignInWait(authUrl: string, state: string, page: { title: string; text: string }): Promise<string> {
+  return invoke('account_oauth_wait', { authUrl, state, pageTitle: page.title, pageText: page.text });
+}
+
+export function cancelAccountSignIn() {
+  if (isTauri) void invoke('account_oauth_cancel').catch(() => {});
+}
+
+let summaryStatus: Promise<boolean> | null = null;
+
+/**
+ * Whether this Mac can summarize on-device (macOS 26+); checked once per launch. Apple
+ * Intelligence may still be off: `summarizeMessages` then rejects with `unavailable`.
+ */
+export function summariesSupported(): Promise<boolean> {
+  if (!isTauri || !isMac) return Promise.resolve(false);
+  summaryStatus ??= invoke<string>('summary_status')
+    .then((status) => status !== 'unsupported-os')
+    .catch(() => false);
+  return summaryStatus;
+}
+
+/**
+ * Summarizes chat lines on-device. Rejects with a code: `unsupported-os`,
+ * `unavailable`, `unsupported-locale` or `failed: <reason>`.
+ */
+export function summarizeMessages(instructions: string, transcript: string): Promise<string> {
+  return invoke('summarize_messages', { instructions, transcript });
 }

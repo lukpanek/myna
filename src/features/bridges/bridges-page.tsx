@@ -43,6 +43,7 @@ import { type LoginStatusKind, loginDisplayName, loginSecondary, loginStatus } f
 import { openDirectChat } from './direct-chat';
 import { LoginDialog, type LoginTarget } from './login-dialog';
 import { NetworkIconDialog, type NetworkIconTarget } from './network-icon-dialog';
+import { StalePortalsSection } from './stale-portals-section';
 import { describeError, userServerName } from './provisioning';
 import type { WhoamiLogin } from './types';
 import { type BridgeEntry, provisioningClient, sortBridges, useBridges, useBridgesLoader } from './use-bridges';
@@ -119,6 +120,7 @@ export function BridgesPage() {
             </p>
           )}
           {unmanaged.length > 0 && <OtherBridges networks={unmanaged} />}
+          <StalePortalsSection />
           <SetupHelp />
         </div>
       </div>

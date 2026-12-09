@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { useCryptoUi } from '@/features/crypto/crypto-store';
 import { requestOtherDeviceVerification, verifyThisSession } from '@/features/crypto/verify-session';
 import { t } from '@/i18n';
+import { getCryptoStartError } from '@/matrix/client';
 import { dayjs } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useEmitterEvent, useMatrixClient } from '@/matrix/context';
@@ -103,9 +104,12 @@ export function SecuritySections() {
         {!status ? (
           <p className="text-[13px] text-muted-foreground">{t('common.loading')}</p>
         ) : !status.available ? (
-          <p className="text-[13px] text-muted-foreground">
-            {t('settings.cryptoUnavailable')}
-          </p>
+          <div className="grid gap-1.5 text-[13px] text-muted-foreground">
+            <p>{t('settings.cryptoUnavailable')}</p>
+            {getCryptoStartError() && (
+              <p className="selectable rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-words">{getCryptoStartError()}</p>
+            )}
+          </div>
         ) : (
           <>
             <StatusRow ok={status.verified} label={t('settings.sessionVerified')} />

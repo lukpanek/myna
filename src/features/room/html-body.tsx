@@ -1,11 +1,14 @@
 import DOMPurify from 'dompurify';
 import { find as findLinks } from 'linkifyjs';
+import { Globe } from 'lucide-react';
 import { createElement, type MouseEvent, type ReactNode, useContext, useMemo, useState } from 'react';
 import { t } from '@/i18n';
 import { openExternal } from '@/lib/native';
+import { customProtocolBase, isTauri } from '@/lib/platform';
 import { cn } from '@/lib/utils';
 import { useMatrixClient } from '@/matrix/context';
 import { useThumbnail } from '@/matrix/media';
+import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { TimelineContext } from './timeline-context';
 import './message-body.css';
@@ -65,9 +68,51 @@ function openLink(e: MouseEvent, href: string) {
   void openExternal(href);
 }
 
+/** Hosts whose favicon did not load; they get the globe without asking again. */
+const missingFavicons = new Set<string>();
+
+function webHost(href: string): string | null {
+  try {
+    const url = new URL(href);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.host : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Site icon in front of a web link, fetched from the site itself (no third-party icon service).
+ * The desktop app asks the native `favicon://` protocol (src-tauri/src/favicon.rs), which gets past
+ * `Cross-Origin-Resource-Policy` and reads `<link rel="icon">`; the web build loads `/favicon.ico`.
+ * A grey globe when there is none or link previews are off (no requests to the site then).
+ */
+function Favicon({ host }: { host: string }) {
+  const enabled = useSettings((s) => s.showLinkPreviews);
+  const [failed, setFailed] = useState(() => missingFavicons.has(host));
+  const cls = 'mr-1 inline-block size-[1em] shrink-0 align-[-0.125em]';
+  if (!enabled || failed) return <Globe aria-hidden className={cn(cls, 'text-muted-foreground')} />;
+  return (
+    <img
+      src={isTauri ? `${customProtocolBase('favicon')}/${host}` : `https://${host}/favicon.ico`}
+      alt=""
+      aria-hidden
+      draggable={false}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className={cn(cls, 'rounded-[3px] object-contain')}
+      onError={() => {
+        missingFavicons.add(host);
+        setFailed(true);
+      }}
+    />
+  );
+}
+
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  const host = webHost(href);
   return (
     <a href={href} onClick={(e) => openLink(e, href)} className="text-primary hover:underline" title={href}>
+      {host && <Favicon host={host} />}
       {children}
     </a>
   );
@@ -287,7 +332,8 @@ function convert(node: Node, key: number, linkify: boolean): ReactNode {
   }
 }
 
-function sanitize(html: string): DocumentFragment {
+/** Sanitized DOM of a message body (also used raw by the agents' streaming view). */
+export function sanitize(html: string): DocumentFragment {
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,

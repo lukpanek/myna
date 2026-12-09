@@ -13,18 +13,19 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { mergeContacts, useContacts } from '@/features/contacts/contacts';
 import { remindersByRoom, useReminders } from '@/features/later/reminders';
 import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { type NetworkSummary, type RoomSummary, useRooms } from '@/matrix/rooms-store';
 import { fontSizePx, useSettings } from '@/store/settings';
 import { PANEL_WIDTHS, type View, useUi } from '@/store/ui';
-import { buildSections, isMessageRequest, isRoomUnread, roomsForView } from './room-filters';
+import { buildSections, isChannel, isMessageRequest, isRoomUnread, listLayout, roomsForView } from './room-filters';
 import { RoomRow } from './room-row';
 
 type Item =
   | { type: 'header'; key: string; title: string; collapsed: boolean; unread: number }
-  | { type: 'room'; key: string; room: RoomSummary; reminderAt?: number };
+  | { type: 'room'; key: string; room: RoomSummary; reminderAt?: number; channel: boolean; linked?: RoomSummary[] };
 
 function viewTitle(view: View, networks: NetworkSummary[], spaceName?: string): string {
   switch (view.kind) {
@@ -59,23 +60,39 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
       setAccount: s.setAccount,
     })),
   );
-  const density = useSettings((s) => s.density);
-  const groupRooms = useSettings((s) => s.groupRooms);
+  const { density, groupRooms, showRoomIcons } = useSettings(useShallow((s) => listLayout(s, ui.view)));
   const fontSize = useSettings((s) => fontSizePx(s.fontScale));
   const sidebarWidth = useUi((s) => s.sidebarWidth);
   const setSidebarWidth = useUi((s) => s.setSidebarWidth);
 
+  // Outside a network view a channel keeps its avatar in a flat list, for the network badge.
+  const channelRows = groupRooms || ui.view.kind === 'network';
   const network = ui.view.kind === 'network' ? networks.find((n) => n.id === (ui.view as { networkId: string }).networkId) : undefined;
   const accountId = network ? (ui.accountByNetwork[network.id] ?? null) : null;
   const spaceName = ui.view.kind === 'space' ? spaces.find((s) => s.roomId === (ui.view as { spaceId: string }).spaceId)?.name : undefined;
 
   const reminders = useReminders((s) => s.reminders);
   const later = useMemo(() => remindersByRoom(reminders), [reminders]);
-  const viewRooms = useMemo(() => roomsForView(rooms, ui.view, accountId), [rooms, ui.view, accountId]);
+  const contacts = useContacts((s) => s.contacts);
+  // Linked DMs become one row where networks mix; a network view keeps each chat.
+  const { rooms: viewRooms, linked } = useMemo(() => {
+    const list = roomsForView(rooms, ui.view, accountId);
+    return ui.view.kind === 'all' ? mergeContacts(list, contacts) : { rooms: list, linked: new Map<string, RoomSummary[]>() };
+  }, [rooms, ui.view, accountId, contacts]);
   const requestCount = viewRooms.filter(isMessageRequest).length;
   const showRequests = ui.sidebarTab === 'requests';
   const items = useMemo<Item[]>(() => {
     const sections = buildSections(viewRooms, ui.unreadOnly, groupRooms, ui.sidebarTab, later);
+    const roomItem = (room: RoomSummary): Item => ({
+      type: 'room',
+      key: room.roomId,
+      room,
+      reminderAt: later.get(room.roomId),
+      channel: channelRows && isChannel(room),
+      linked: linked.get(room.roomId),
+    });
+    const isOpen = (roomId: string) =>
+      roomId === ui.roomId || !!linked.get(roomId)?.some((r) => r.roomId === ui.roomId);
     const out: Item[] = [];
     for (const section of sections) {
       const stored = ui.collapsed[section.key];
@@ -90,18 +107,18 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
       if (collapsed) {
         // Collapsed sections still show unread chats and the open one, like Slack.
         for (const room of section.rooms) {
-          if (isRoomUnread(room) || room.roomId === ui.roomId) {
-            out.push({ type: 'room', key: room.roomId, room, reminderAt: later.get(room.roomId) });
+          if (isRoomUnread(room) || isOpen(room.roomId)) {
+            out.push(roomItem(room));
           }
         }
       } else {
         for (const room of section.rooms) {
-          out.push({ type: 'room', key: room.roomId, room, reminderAt: later.get(room.roomId) });
+          out.push(roomItem(room));
         }
       }
     }
     return out;
-  }, [viewRooms, ui.unreadOnly, groupRooms, ui.sidebarTab, ui.collapsed, ui.roomId, later]);
+  }, [viewRooms, linked, ui.unreadOnly, groupRooms, ui.sidebarTab, ui.collapsed, ui.roomId, later, channelRows]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = density === 'compact' ? Math.max(32, fontSize * 1.5 + 10) : Math.max(54, fontSize * 2.8 + 12);
@@ -248,10 +265,16 @@ export function Sidebar({ onNewChat }: { onNewChat: () => void }) {
                   ) : (
                     <RoomRow
                       room={item.room}
-                      selected={ui.page === 'chat' && item.room.roomId === ui.roomId}
+                      selected={
+                        ui.page === 'chat' &&
+                        (item.linked ? item.linked.some((r) => r.roomId === ui.roomId) : item.room.roomId === ui.roomId)
+                      }
                       density={density}
+                      showIcon={showRoomIcons}
                       showNetwork={showNetwork}
                       reminderAt={item.reminderAt}
+                      channel={item.channel}
+                      linked={item.linked}
                       onOpen={open}
                     />
                   )}

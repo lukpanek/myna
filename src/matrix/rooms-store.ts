@@ -13,6 +13,7 @@ import {
 import { create } from 'zustand';
 import { getLocale, t } from '@/i18n';
 import { useSettings } from '@/store/settings';
+import { AGENT_STATE_TYPES, isAgentRoom as isAgentRoom_, isControlRoom, isWorkspace } from './agents';
 import { type BridgeInfo, getBridgeInfo, isOwnGhost, setNetworkAliases } from './bridge';
 import { describeEvent, isMessageEvent } from './event-text';
 import { getNotifyLevel, type NotifyLevel } from './push-rules';
@@ -41,8 +42,10 @@ export interface RoomSummary {
   bridge: BridgeInfo | null;
   /** Bridge login (account) this chat belongs to, when known. */
   accountId?: string;
-  /** DM with a bridge bot (management room): hidden from chat lists. */
+  /** DM with a bridge bot (management room) or an agent room: hidden from chat lists. */
   isBotRoom: boolean;
+  /** Agent DM, agent control room or a room of an agent workspace (shown under Agenti). */
+  isAgentRoom: boolean;
   lastTs: number;
   preview?: RoomPreview;
   unreadCount: number;
@@ -95,8 +98,12 @@ export const useRooms = create<RoomsState>(() => ({
 interface Structure {
   directByRoom: Map<string, string>;
   bridgeBots: Set<string>;
+  /** Bridge bot → its network, for invites that carry no `m.bridge` state. */
+  networkByBot: Map<string, NetworkSummary>;
   accountByRoom: Map<string, string>;
   spacesByRoom: Map<string, string[]>;
+  /** Rooms inside agent workspaces. */
+  workspaceRooms: Set<string>;
   networks: NetworkSummary[];
   spaces: SpaceSummary[];
 }
@@ -153,10 +160,12 @@ function buildStructure(client: MatrixClient): Structure {
   }
 
   const bridgeBots = new Set<string>();
+  const networkByBot = new Map<string, NetworkSummary>();
   const accountByRoom = new Map<string, string>();
   const spacesByRoom = new Map<string, string[]>();
   const networkMap = new Map<string, NetworkSummary>();
   const spaces: SpaceSummary[] = [];
+  const workspaceRooms = new Set<string>();
 
   for (const room of rooms) {
     const membership = room.getMyMembership();
@@ -176,12 +185,18 @@ function buildStructure(client: MatrixClient): Structure {
         networkMap.set(bridge.networkId, network);
       }
       if (!network.avatarMxc && bridge.networkAvatar) network.avatarMxc = bridge.networkAvatar;
+      if (bridge.bridgeBot) networkByBot.set(bridge.bridgeBot, network);
 
       if (room.isSpaceRoom() && bridge.roomType === PERSONAL_SPACE) {
         const accountId = bridge.receiver ?? room.roomId;
         network.accounts.push({ id: accountId, name: accountNameFromSpace(room.name), spaceId: room.roomId });
         for (const childId of spaceChildren(room)) accountByRoom.set(childId, accountId);
       }
+      continue;
+    }
+    // Agent workspaces live under Agenti, not in the rail.
+    if (isWorkspace(room)) {
+      for (const childId of spaceChildren(room)) workspaceRooms.add(childId);
       continue;
     }
     if (room.isSpaceRoom() && membership === KnownMembership.Join) {
@@ -199,7 +214,7 @@ function buildStructure(client: MatrixClient): Structure {
   for (const network of networks) network.accounts.sort((a, b) => a.name.localeCompare(b.name, getLocale()));
   spaces.sort((a, b) => a.name.localeCompare(b.name, getLocale()));
 
-  return { directByRoom, bridgeBots, accountByRoom, spacesByRoom, networks, spaces };
+  return { directByRoom, bridgeBots, networkByBot, accountByRoom, spacesByRoom, workspaceRooms, networks, spaces };
 }
 
 function lastMessage(room: Room): MatrixEvent | undefined {
@@ -234,25 +249,45 @@ function readersOf(room: Room, event: MatrixEvent, me: string, bridge: BridgeInf
   return readers.length ? readers : undefined;
 }
 
+function inviteBridgeInfo(network: NetworkSummary, bridgeBot: string): BridgeInfo {
+  return {
+    networkId: network.id,
+    protocolId: network.id,
+    networkName: network.name,
+    networkAvatar: network.avatarMxc,
+    bridgeBot,
+    // With one account the invite must be for it; otherwise it shows under every account.
+    receiver: network.accounts.length === 1 ? network.accounts[0].id : undefined,
+    messageRequest: false,
+  };
+}
+
 function summarize(client: MatrixClient, room: Room, s: Structure): RoomSummary | null {
   const membership = room.getMyMembership();
   if (membership !== KnownMembership.Join && membership !== KnownMembership.Invite) return null;
   if (room.isSpaceRoom()) return null;
 
   const me = client.getSafeUserId();
-  const bridge = getBridgeInfo(room);
+  let bridge = getBridgeInfo(room);
   let dmUserId = s.directByRoom.get(room.roomId);
-  if (!dmUserId && membership === KnownMembership.Invite) {
-    const inviter = room.getDMInviter();
-    if (inviter && room.currentState.getStateEvents(EventType.RoomMember, me)?.getContent().is_direct) {
-      dmUserId = inviter;
-    }
+  let invitedAsDm = false;
+  if (membership === KnownMembership.Invite) {
+    const invite = room.currentState.getStateEvents(EventType.RoomMember, me);
+    invitedAsDm = !!invite?.getContent().is_direct;
+    // Synapse leaves `m.bridge` out of an invite's stripped state; place it by the inviting bridge bot.
+    const network = !bridge ? s.networkByBot.get(invite?.getSender() ?? '') : undefined;
+    if (network) bridge = inviteBridgeInfo(network, invite!.getSender()!);
+    else if (!dmUserId && invitedAsDm) dmUserId = room.getDMInviter();
   }
-  const isDm = bridge ? bridge.roomType === 'dm' || (!!dmUserId && bridge.roomType !== 'group_dm') : !!dmUserId;
+  const isDm = bridge
+    ? bridge.roomType === 'dm' || ((!!dmUserId || invitedAsDm) && bridge.roomType !== 'group_dm')
+    : !!dmUserId;
   const isBotRoom =
     !bridge &&
     ((!!dmUserId && s.bridgeBots.has(dmUserId)) ||
       (room.getJoinedMemberCount() <= 2 && room.getMembers().some((m) => s.bridgeBots.has(m.userId))));
+
+  const isAgentRoom = isAgentRoom_(room) || isControlRoom(room) || s.workspaceRooms.has(room.roomId);
 
   let avatarMxc = room.getMxcAvatarUrl() ?? undefined;
   if (!avatarMxc && isDm) avatarMxc = room.getAvatarFallbackMember()?.getMxcAvatarUrl() ?? undefined;
@@ -282,7 +317,8 @@ function summarize(client: MatrixClient, room: Room, s: Structure): RoomSummary 
     dmUserId,
     bridge,
     accountId: bridge?.receiver ?? s.accountByRoom.get(room.roomId),
-    isBotRoom,
+    isBotRoom: isBotRoom || isAgentRoom,
+    isAgentRoom,
     lastTs: last?.getTs() ?? room.getLastActiveTimestamp() ?? 0,
     preview,
     unreadCount: room.getUnreadNotificationCount(NotificationCountType.Total),
@@ -356,7 +392,7 @@ export function attachRoomsStore(client: MatrixClient): () => void {
   const onMembership = (room: Room) => markRoom(room);
   const onState = (event: MatrixEvent) => {
     const type = event.getType();
-    if (type === EventType.SpaceChild || type === 'm.bridge' || type === 'uk.half-shot.bridge') {
+    if (type === EventType.SpaceChild || type === 'm.bridge' || type === 'uk.half-shot.bridge' || AGENT_STATE_TYPES.has(type)) {
       markAll();
       return;
     }

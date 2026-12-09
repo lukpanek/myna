@@ -240,6 +240,25 @@ function cookieSource(field: CookieField): CookieFieldSource | undefined {
   return field.sources?.find((s) => s.type === 'cookie');
 }
 
+/** `special` values come from what the bridge's `extract_js` resolves with. */
+function specialSource(field: CookieField): CookieFieldSource | undefined {
+  return field.sources?.find((s) => s.type === 'special');
+}
+
+/**
+ * Browsers store cookie values URL-encoded (`xoxd-a%2Fb`), but some bridges validate the decoded
+ * form (mautrix-slack: `^xoxd-[a-zA-Z0-9/+=]+$`). Decode only when that makes the pattern match.
+ */
+function normalizeCookieValue(field: CookieField, value: string): string {
+  if (!cookieSource(field) || !value.includes('%') || matchesPattern(field.pattern, value)) return value;
+  try {
+    const decoded = decodeURIComponent(value);
+    return matchesPattern(field.pattern, decoded) ? decoded : value;
+  } catch {
+    return value;
+  }
+}
+
 function sourceHint(source: CookieFieldSource | undefined): string {
   if (!source) return t('bridges.hintNoSource');
   const { name } = source;
@@ -296,10 +315,12 @@ export function CookiesStep({
   onSubmit: (values: Record<string, string>) => void;
 }) {
   const fields = useMemo(() => params.fields ?? [], [params.fields]);
-  // The native webview can only read cookies; every required field must come from one.
-  const canNative = fields.length > 0 && fields.every((f) => !f.required || !!cookieSource(f));
+  // The native webview reads cookies and runs `extract_js`; every required field must come from one.
+  const canNative =
+    fields.length > 0 &&
+    fields.every((f) => !f.required || !!cookieSource(f) || (!!params.extract_js && !!specialSource(f)));
   const [nativeState, setNativeState] = useState<'idle' | 'open' | 'closed' | 'missing'>('idle');
-  const [manualOpen, setManualOpen] = useState(!canNative || !isTauri || !!params.extract_js);
+  const [manualOpen, setManualOpen] = useState(!canNative || !isTauri);
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [header, setHeader] = useState('');
@@ -314,12 +335,13 @@ export function CookiesStep({
       const src = cookieSource(field);
       if (src) wanted.set(`${src.name}|${src.cookie_domain ?? ''}`, { name: src.name, domain: src.cookie_domain || undefined });
     }
-    let result: Record<string, string> | null = null;
+    let result: Awaited<ReturnType<typeof cookieLogin>> = null;
     try {
       result = await cookieLogin({
         url: params.url,
         userAgent: params.user_agent,
         cookies: [...wanted.values()],
+        extractJs: params.extract_js,
         title: t('bridges.loginTitle', { name: networkName }),
       });
     } catch (err) {
@@ -334,8 +356,9 @@ export function CookiesStep({
     const out: Record<string, string> = {};
     for (const field of fields) {
       const src = cookieSource(field);
-      const value = src ? result[src.name] : undefined;
-      if (value) out[field.id] = value;
+      const special = specialSource(field);
+      const value = (src && result.cookies[src.name]) || (special && result.extracted[special.name]);
+      if (value) out[field.id] = src ? normalizeCookieValue(field, value) : value;
     }
     if (fields.some((f) => f.required && !out[f.id])) {
       setValues(out);
@@ -363,7 +386,7 @@ export function CookiesStep({
       const next = { ...prev };
       for (const field of fields) {
         const src = cookieSource(field);
-        if (src && parsed[src.name]) next[field.id] = parsed[src.name];
+        if (src && parsed[src.name]) next[field.id] = normalizeCookieValue(field, parsed[src.name]);
       }
       return next;
     });
@@ -374,7 +397,7 @@ export function CookiesStep({
     const next: Record<string, string> = {};
     const out: Record<string, string> = {};
     for (const field of fields) {
-      const value = (values[field.id] ?? '').trim();
+      const value = normalizeCookieValue(field, (values[field.id] ?? '').trim());
       if (!value) {
         if (field.required) next[field.id] = t('bridges.valueRequired');
         continue;
@@ -419,7 +442,7 @@ export function CookiesStep({
         </div>
       )}
 
-      {params.extract_js && (
+      {params.extract_js && !isTauri && (
         <p className="text-xs text-muted-foreground">
           {t('bridges.extractJsUnsupported')}
         </p>

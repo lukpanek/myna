@@ -17,6 +17,7 @@ export default defineMessages({
     // Per-room notification levels
     notifyDefault: 'Výchozí',
     notifyAll: 'Všechny zprávy',
+    notifySilent: 'Potichu',
     notifyMentions: 'Jen zmínky',
     notifyMute: 'Ztlumit',
     // Errors
@@ -38,6 +39,7 @@ export default defineMessages({
     unnamedRoom: 'Bez názvu',
     notifyDefault: 'Predvolené',
     notifyAll: 'Všetky správy',
+    notifySilent: 'Potichu',
     notifyMentions: 'Len zmienky',
     notifyMute: 'Stlmiť',
     clientNotConnected: 'Matrix klient nie je pripojený',
@@ -58,6 +60,7 @@ export default defineMessages({
     unnamedRoom: 'Unnamed',
     notifyDefault: 'Default',
     notifyAll: 'All messages',
+    notifySilent: 'Silently',
     notifyMentions: 'Mentions only',
     notifyMute: 'Mute',
     clientNotConnected: 'Matrix client is not connected',

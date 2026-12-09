@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Composer } from '@/features/composer/composer';
+import { ContactSwitcher } from '@/features/contacts/contact-switcher';
 import { composerKey, useComposerStore } from '@/features/composer/composer-store';
 import { usePopoutScope } from '@/features/popout/popout-scope';
 import { t } from '@/i18n';
@@ -23,7 +24,7 @@ import { cn } from '@/lib/utils';
 import { useEmitterEvent, useMatrixClient } from '@/matrix/context';
 import { useRerenderOn, useRoom, useRoomSummary } from '@/matrix/hooks';
 import { NOTIFY_LEVELS, type NotifyLevel, notifyLevelLabel, setNotifyLevel } from '@/matrix/push-rules';
-import { leaveRoom } from '@/matrix/room-actions';
+import { leaveRoom, withRateLimit } from '@/matrix/room-actions';
 import type { RoomSummary } from '@/matrix/rooms-store';
 import { useRooms } from '@/matrix/rooms-store';
 import { openSearch, useUi } from '@/store/ui';
@@ -120,6 +121,7 @@ function JoinedRoom({ room, summary }: { room: Room; summary: RoomSummary | unde
 const NOTIFY_ICONS: Record<NotifyLevel, typeof Bell> = {
   default: Bell,
   all: BellRing,
+  silent: Bell,
   mentions: Bell,
   mute: BellOff,
 };
@@ -194,6 +196,8 @@ function RoomHeader({ room, summary }: { room: Room; summary: RoomSummary | unde
           <span className="max-w-full truncate text-xs leading-4 text-muted-foreground">{subtitle.join(' · ')}</span>
         )}
       </button>
+      {/* A pop-out shows one fixed chat; switching would change the main window's. */}
+      {!inPopout && summary?.isDm && <ContactSwitcher roomId={room.roomId} />}
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <Tooltip>
@@ -284,7 +288,7 @@ function InvitePrompt({ room, summary }: { room: Room; summary: RoomSummary | un
   const join = async () => {
     setBusy('join');
     try {
-      await client.joinRoom(room.roomId);
+      await withRateLimit(() => client.joinRoom(room.roomId));
     } catch (err) {
       toast.error(t('room.acceptInviteFailed', { error: errorText(err) }));
     } finally {

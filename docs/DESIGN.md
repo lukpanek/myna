@@ -7,7 +7,8 @@ network. Beeper-like account handling, Slack-like UX. UI languages: Czech, Slova
 ## Stack
 
 - **Tauri 2** shell (Rust): system WebView, small binary, native notifications,
-  a `media://` protocol that adds auth to Matrix media and caches it on disk.
+  a `media://` protocol that adds auth to Matrix media and caches it on disk, a `favicon://`
+  protocol for site icons in front of links (`src-tauri/src/favicon.rs`, disk cache).
 - **React 19 + TypeScript + Vite**, **Tailwind v4 + shadcn/ui** (new-york, neutral).
 - **matrix-js-sdk** with Rust crypto (WASM) and IndexedDB sync store.
 - **zustand** for app state, **TipTap** for the rich text composer.
@@ -51,6 +52,21 @@ network. Beeper-like account handling, Slack-like UX. UI languages: Czech, Slova
 - Sidebar rows: avatar (round = person, rounded square = group), bold name when
   unread, time, one-line preview, red count for DMs/mentions, blue dot for plain
   unread. Muted rooms are dimmed. Right-click = room actions.
+- Slack networks (`CHANNEL_NETWORKS` in `room-filters.ts`): channels (anything not `dm`/`group_dm`) show `#`
+  instead of the avatar (lock = private, i.e. no `#` in the bridged name), sorted by name, in a "Kanály" section (per workspace
+  when several) below "Přímé zprávy", which also holds group DMs. Slack defaults to grouping on whatever the global
+  setting says.
+- Per-network list appearance (rail right-click → "Vzhled seznamu"): grouping, chat icons and density override the
+  global settings (`networkLayouts`); "Výchozí" = the network's default (`networkLayoutDefaults`), else global.
+  `listLayout(settings, view)` resolves the effective values.
+- Contacts (Beeper-style, rail → Kontakty, page `contacts`): DMs with one person on several networks linked
+  together. The page lists suggestions (same phone/e-mail from bridgev2 ghost profiles
+  `com.beeper.bridge.identifiers`, else the same normalized name, on ≥ 2 networks/accounts; "Propojit" / "Skrýt",
+  bulk link for phone/e-mail matches) and linked contacts (open, remove one chat, add a chat, unlink).
+  Stored in account data `cz.myna.contacts` (`{ contacts: [{ id, roomIds }], dismissed: [suggestionKey] }`,
+  first room = name and avatar). In "Vše" the linked DMs are one row: newest chat's preview/time/id, summed
+  counts, small logos of their networks (right-click → "Otevřít: <síť>"); network views keep separate rows.
+  The room header of a linked DM shows a network switcher (not in pop-outs). Only joined DMs merge.
 
 ## Key data (src/matrix)
 
@@ -66,15 +82,19 @@ network. Beeper-like account handling, Slack-like UX. UI languages: Czech, Slova
 - `room-actions.ts` — mark read/unread, tags, leave, permalink.
 - `pins.ts` — `m.room.pinned_events`: `pinnedEventIds`, `canPin`, `togglePin`.
 - `backfill.ts` — `isBackfill` (bridge history predates `m.room.create`), auto-read of old history.
+- `agents.ts` — personal agents protocol (docs/AGENTS.md): event types, readers for agent/control/workspace
+  rooms, `agentTimeline` (messages, run cards, approvals), writers (config, tasks, memory, ✅/❌ reactions),
+  `sendControlRequest`. Agent rooms and workspace rooms are `isAgentRoom` (and `isBotRoom`) in `rooms-store`;
+  workspace spaces never reach the rail.
 - `hooks.ts` — `useRoom`, `useRoomSummary`, `useRerenderOn`.
 - `context.tsx` — `useMatrixClient()`, `useEmitterEvent(emitter, event, fn)`.
 
 ## UI state (src/store)
 
-- `ui.ts` — `useUi`: view, page (`chat | activity | bridges`), activity tab/unread filter/width, roomId, rightPanel
+- `ui.ts` — `useUi`: view, page (`chat | activity | bridges | contacts | agents`; `isFullPage` = bridges/contacts/agents), activity tab/unread filter/width, roomId, rightPanel
   (`details | thread | user`; a profile remembers the panel it was opened from), settings dialog, ⌘K, `focusEventId` (jump to event).
 - `settings.ts` — `useSettings` (persisted): theme, density, font size,
-  system events, read receipts, `sendWithShift`, recent emoji, `quickReactions` (null = recent), notifications
+  system events, read receipts, per-network list layout (`networkLayouts`), `sendWithShift`, recent emoji, `quickReactions` (null = recent), notifications
   (enabled, sound, soundId, soundVolume, showContent, pausedUntil, per-network defaults), bridge URLs.
 
 ## Module contracts
@@ -90,12 +110,18 @@ network. Beeper-like account handling, Slack-like UX. UI languages: Czech, Slova
 | `features/settings/settings-dialog.tsx` | `SettingsDialog({ onLogout })` | settings |
 | `features/settings/shortcuts-dialog.tsx` | `ShortcutsDialog()` (⌘/, `useUi.shortcutsOpen`) | settings |
 | `features/notifications/use-notifications.ts` | `useDesktopNotifications()` | settings |
-| `features/notifications/sounds.ts` | `NOTIFICATION_SOUNDS`, `playNotificationSound(id, volume)` (Web Audio synth; OS notification stays silent) | settings |
+| `features/notifications/open-target.ts` | `openNotificationTarget(client, roomId, eventId?)` (network view, account filter, sidebar tab, thread panel) | ui store |
+| `features/notifications/sounds.ts` | `NOTIFICATION_SOUNDS`, `playNotificationSound(id, volume)` (Web Audio synth), `renderNotificationSound(id, volume)` (WAV for macOS, installed to `~/Library/Sounds` so Focus mutes it; elsewhere played in-app) | settings |
 | `features/crypto/crypto-prompts.tsx` | `CryptoPrompts()` | settings |
 | `features/bridges/bridges-page.tsx` | `BridgesPage()` | bridges |
 | `features/new-chat/new-chat-dialog.tsx` | `NewChatDialog({ open, onOpenChange })` | bridges |
 | `features/activity/activity.ts` | `useActivity`, `attachActivity(client)`, `matchesTab`, `activityBadge`, `markActivityRead` | activity |
 | `features/activity/activity-feed.tsx` | `ActivityFeed()` (left column of the activity page) | activity |
+| `features/contacts/contacts.ts` | `useContacts`, `attachContacts(client)`, `linkRooms`, `removeFromContact`, `unlinkContact`, `dismissSuggestion`, `mergeContacts`, `pickLink`; account data `cz.myna.contacts` | shell |
+| `features/contacts/suggestions.ts` | `buildSuggestions`, `loadIdentifiers` / `useIdentifiers` (ghost profile identifiers, per session) | shell |
+| `features/contacts/contacts-page.tsx` | `ContactsPage()` (page `contacts`) | shell |
+| `features/contacts/link-contact-dialog.tsx` | `LinkContactDialog()` (mounted in the app shell) | shell |
+| `features/contacts/contact-switcher.tsx` | `ContactSwitcher({ roomId })` (room header) | shell |
 | `features/later/reminders.ts` | `useReminders`, `attachReminders(client)`; account data `cz.myna.reminders` | later |
 | `features/later/scheduled.ts` | `useScheduled` (localStorage), `attachScheduledSender(client)` | later |
 | `features/search/search.ts` | `searchServer`, `searchLoaded`, `historyScanner(client, roomId)`, `mergeHits` | search |
@@ -117,11 +143,12 @@ network. Beeper-like account handling, Slack-like UX. UI languages: Czech, Slova
 useNativeIntegration(): void            // media session, dock badge + tray count, focus tracking
 useTraySync(): void                     // tray icon on/off + menu labels (app root)
 getAutostart(): Promise<boolean>; setAutostart(enabled: boolean): Promise<void>
-showNotification(o: { title: string; body: string; roomId: string; eventId?: string; sound: boolean; avatarMxc?: string; sender?: NotificationSender }): Promise<void>
+showNotification(o: { title: string; body: string; roomId?: string; eventId?: string; sound: boolean; avatarMxc?: string; sender?: NotificationSender }): Promise<void>
 isWindowFocused(): boolean
 openExternal(url: string): Promise<void>
 cookieLogin(o: { url: string; userAgent?: string; cookies: { name: string; domain?: string }[];
-  title: string }): Promise<Record<string, string> | null>   // null = user closed the window
+  extractJs?: string; title: string })
+  : Promise<{ cookies: Record<string, string>; extracted: Record<string, string> } | null>   // null = user closed the window
 ```
 
 ## UX rules
@@ -170,4 +197,15 @@ cookieLogin(o: { url: string; userAgent?: string; cookies: { name: string; domai
 - Updates: Settings → Obecné → O aplikaci; background check at launch and every 6 h, install waits for
   the user. Releases: `src-tauri/scripts/release.sh` (GitHub Releases, `latest.json`).
 - Global shortcut (default ⌥⌘M, Settings → Obecné → Systém) brings Myna forward with ⌘K open.
+- Voice message transcripts (macOS 26+, Settings → Chaty): on-device `DictationTranscriber`
+  (`src-tauri/native/speech.swift`, a static lib built by `build.rs`), not `SpeechTranscriber`, which
+  has no Czech/Slovak. The frontend sends the decrypted file to `transcribe_audio`; Core Audio reads
+  Ogg Opus itself. Transcripts are cached per language + mxc in localStorage.
+- Unread summaries (macOS 26+, Apple Intelligence on): "Shrnout" at the New divider / unread banner
+  from 5 unread messages. `native/summary.swift` runs `LanguageModelSession` (FoundationModels,
+  weak-linked); the frontend sends the newest unread lines that fit ~6000 chars (`unread-summary.tsx`).
+  Output is always English: the on-device model mangles Czech/Slovak. The user's own (incl. bridged
+  ghost) messages are labelled `Me` so the summary addresses them as "you".
+- Notification clicks (macOS .app): the `UNUserNotificationCenter` delegate emits `notification-click`
+  with room + event id from `userInfo`; elsewhere a focus within 10 s of a notification counts as a click.
 - Keep it light: virtualized lists, `content-visibility` on messages, no heavy deps.

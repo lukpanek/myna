@@ -23,6 +23,13 @@ export type NetworkIconChoice =
   /** Uploaded image, downscaled to a small data URL. */
   | { kind: 'custom'; dataUrl: string };
 
+/** Chat list appearance of one network; a missing field follows the network default, then the global setting. */
+export interface NetworkListLayout {
+  groupRooms?: boolean;
+  showRoomIcons?: boolean;
+  density?: ListDensity;
+}
+
 export interface Settings {
   language: LanguagePref;
   theme: Theme;
@@ -56,6 +63,10 @@ export interface Settings {
   quickReactions: string[] | null;
   /** Old history a bridge copies into a new chat is marked read (private receipt). */
   markBridgeHistoryRead: boolean;
+  /** BCP 47 language of voice message transcripts; `auto` = the app language. */
+  transcriptionLanguage: string;
+  /** Voice messages are transcribed when they render, not on click. */
+  autoTranscribe: boolean;
 
   notifications: {
     enabled: boolean;
@@ -73,6 +84,7 @@ export interface Settings {
   networkIcons: Record<string, NetworkIconChoice>;
   /** User's own names for networks; no entry = the name the bridge announces. */
   networkNames: Record<string, string>;
+  networkLayouts: Record<string, NetworkListLayout>;
 
   bridges: {
     /** Provisioning API URLs added by hand, in addition to .well-known discovery. */
@@ -89,6 +101,8 @@ interface SettingsActions {
   removeBridgeUrl: (url: string) => void;
   setNetworkIcon: (networkId: string, choice: NetworkIconChoice | null) => void;
   setNetworkName: (networkId: string, name: string | null) => void;
+  /** `undefined` in the patch resets that field to the default. */
+  setNetworkLayout: (networkId: string, patch: NetworkListLayout) => void;
 }
 
 /** Text size (px) at 100 % font scale. */
@@ -134,6 +148,8 @@ export const useSettings = create<Settings & SettingsActions>()(
       recentEmoji: DEFAULT_RECENT_EMOJI,
       quickReactions: null,
       markBridgeHistoryRead: true,
+      transcriptionLanguage: 'auto',
+      autoTranscribe: false,
       notifications: {
         enabled: true,
         sound: true,
@@ -145,6 +161,7 @@ export const useSettings = create<Settings & SettingsActions>()(
       },
       networkIcons: {},
       networkNames: {},
+      networkLayouts: {},
       bridges: { manualUrls: [] },
 
       set: (patch) => set(patch),
@@ -180,6 +197,16 @@ export const useSettings = create<Settings & SettingsActions>()(
           if (name) networkNames[networkId] = name;
           else delete networkNames[networkId];
           return { networkNames };
+        }),
+      setNetworkLayout: (networkId, patch) =>
+        set((s) => {
+          const layout: NetworkListLayout = { ...s.networkLayouts[networkId], ...patch };
+          for (const key of Object.keys(layout) as (keyof NetworkListLayout)[]) {
+            if (layout[key] === undefined) delete layout[key];
+          }
+          const networkLayouts = { ...s.networkLayouts, [networkId]: layout };
+          if (Object.keys(layout).length === 0) delete networkLayouts[networkId];
+          return { networkLayouts };
         }),
     }),
     {

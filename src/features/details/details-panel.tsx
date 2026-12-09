@@ -46,10 +46,11 @@ import { leaveRoom, markRoomRead, markRoomUnread, toggleRoomTag } from '@/matrix
 import { useRooms } from '@/matrix/rooms-store';
 import { useUi } from '@/store/ui';
 import { MembersList } from './members-list';
+import { PersonProfileSection } from './person-profile';
 import { InviteDialog, RoomSettingsDialog, roomPermissions } from './room-settings-dialog';
 import { FileList, MediaGrid } from './room-media';
 
-const NOTIFY_LEVELS: NotifyLevel[] = ['default', 'all', 'mentions', 'mute'];
+const NOTIFY_LEVELS: NotifyLevel[] = ['default', 'all', 'silent', 'mentions', 'mute'];
 
 /** `external_url` of the portal, straight from the raw `m.bridge` state (not part of BridgeInfo). */
 function bridgeExternalUrl(room: ReturnType<typeof useRoom>): string | undefined {
@@ -282,6 +283,8 @@ export function DetailsPanel({ roomId }: { roomId: string }) {
             </Button>
           )}
         </section>
+
+        {summary.isDm && !summary.isBotRoom && <PersonProfileSection roomId={roomId} />}
 
         <Tabs value={tab} onValueChange={setTab} className="gap-0 border-t">
           <TabsList

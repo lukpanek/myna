@@ -1,6 +1,6 @@
 import { type Editor, EditorContent, type EditorOptions, useEditor } from '@tiptap/react';
 import type { Room } from 'matrix-js-sdk';
-import { AtSign, CaseSensitive, ChevronDown, Clock, Mic, Pencil, Plus, Reply, SendHorizontal, Smile, X } from 'lucide-react';
+import { AtSign, CaseSensitive, ChevronDown, Clock, Mic, Pencil, Plus, Reply, SendHorizontal, Smile, Square, X } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -27,6 +27,8 @@ import { cn } from '@/lib/utils';
 import { useMatrixClient } from '@/matrix/context';
 import { describeEvent } from '@/matrix/event-text';
 import { useRoomSummary } from '@/matrix/hooks';
+import { rememberTranscript, transcribeClip } from '@/features/room/transcripts';
+import { isAgentRoom, TRANSCRIPT_KEY } from '@/matrix/agents';
 import { useSettings } from '@/store/settings';
 import { AttachmentPreviews } from './attachment-previews';
 import { composerKey, useComposerEntry, useComposerStore } from './composer-store';
@@ -60,7 +62,16 @@ function inBlockContext(editor: Editor): boolean {
   return editor.isActive('codeBlock') || editor.isActive('bulletList') || editor.isActive('orderedList');
 }
 
-export function Composer({ room, threadId }: { room: Room; threadId?: string }) {
+export function Composer({
+  room,
+  threadId,
+  onStop,
+}: {
+  room: Room;
+  threadId?: string;
+  /** Agent rooms: while an agent works, the send button becomes Stop (Enter still sends). */
+  onStop?: () => void;
+}) {
   const client = useMatrixClient();
   const key = composerKey(room.roomId, threadId);
   const entry = useComposerEntry(key);
@@ -250,8 +261,16 @@ export function Composer({ room, threadId }: { room: Room; threadId?: string }) 
     setRecording(false);
     const { replyToEventId } = useComposerStore.getState().get(key);
     setVoiceProgress(0);
+    // Agents cannot hear: they get Myna's on-device transcript inside the event.
+    const transcript = isAgentRoom(room) ? transcribeClip(clip.blob, clip.mimetype) : Promise.resolve(null);
     try {
       const content = await voiceContent(room, clip, room.hasEncryptionStateEvent(), setVoiceProgress);
+      const text = await transcript;
+      if (text) {
+        content[TRANSCRIPT_KEY] = { text: text.text, lang: text.language };
+        const mxc = (content.file as { url?: string } | undefined)?.url ?? (content.url as string | undefined);
+        if (mxc) rememberTranscript(mxc, text.language, text.text);
+      }
       addRelation(content, room, threadId, replyToEventId);
       if (replyToEventId) useComposerStore.getState().setReplyTo(key, null);
       await sendContent(room, threadId, content);
@@ -488,28 +507,45 @@ export function Composer({ room, threadId }: { room: Room; threadId?: string }) 
                     <Mic className="size-4" />
                   </IconButton>
                 )}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={entry.editEventId ? t('composer.saveEdit') : t('composer.send')}
-                      disabled={!canSend}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void send()}
-                      className={cn(
-                        'flex h-7 w-8 items-center justify-center rounded-md transition-colors',
-                        canSend ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'text-muted-foreground/60',
-                      )}
-                    >
-                      <SendHorizontal className="size-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top">
-                    {entry.editEventId ? t('composer.saveEdit') : t('composer.send')} ({sendWithShift ? 'Shift+Enter' : 'Enter'},{' '}
-                    {modKey}+Enter)
-                  </TooltipContent>
-                </Tooltip>
-                {!entry.editEventId && entry.files.length === 0 && (
+                {onStop && !entry.editEventId ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={t('composer.stop')}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={onStop}
+                        className="flex size-7 items-center justify-center rounded-full bg-destructive text-white transition-colors hover:bg-destructive/90"
+                      >
+                        <Square className="size-3 fill-current" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">{t('composer.stop')}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={entry.editEventId ? t('composer.saveEdit') : t('composer.send')}
+                        disabled={!canSend}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void send()}
+                        className={cn(
+                          'flex h-7 w-8 items-center justify-center rounded-md transition-colors',
+                          canSend ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'text-muted-foreground/60',
+                        )}
+                      >
+                        <SendHorizontal className="size-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      {entry.editEventId ? t('composer.saveEdit') : t('composer.send')} ({sendWithShift ? 'Shift+Enter' : 'Enter'},{' '}
+                      {modKey}+Enter)
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+                {!onStop && !entry.editEventId && entry.files.length === 0 && (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>

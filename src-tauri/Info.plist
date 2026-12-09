@@ -6,6 +6,8 @@
   <string>Myna potřebuje mikrofon pro nahrávání hlasových zpráv.</string>
   <key>NSCameraUsageDescription</key>
   <string>Myna potřebuje kameru pro pořizování fotek a videí.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Myna přepisuje hlasové zprávy na text přímo v Macu.</string>
   <key>NSUserActivityTypes</key>
   <array>
     <string>INSendMessageIntent</string>

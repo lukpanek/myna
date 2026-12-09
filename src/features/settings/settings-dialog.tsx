@@ -1,4 +1,4 @@
-import { Accessibility, Bell, MessageSquare, Palette, Settings2, UserRound } from 'lucide-react';
+import { Accessibility, Bell, MessageSquare, Palette, Plug, Settings2, UserRound } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { type MessageKey, t } from '@/i18n';
@@ -8,6 +8,7 @@ import { AccountTab } from './account-tab';
 import { AccessibilityTab } from './accessibility-tab';
 import { AppearanceTab } from './appearance-tab';
 import { ChatsTab } from './chats-tab';
+import { ConnectionsTab } from './connections-tab';
 import { GeneralTab, useAppVersion } from './general-tab';
 import { NotificationsTab } from './notifications-tab';
 
@@ -16,6 +17,7 @@ const TABS: { key: string; label: MessageKey; icon: ComponentType<{ className?: 
   { key: 'appearance', label: 'settings.tabAppearance', icon: Palette },
   { key: 'chats', label: 'settings.tabChats', icon: MessageSquare },
   { key: 'notifications', label: 'settings.tabNotifications', icon: Bell },
+  { key: 'connections', label: 'settings.tabConnections', icon: Plug },
   { key: 'account', label: 'settings.tabAccountSecurity', icon: UserRound },
   { key: 'accessibility', label: 'settings.tabAccessibility', icon: Accessibility },
 ];
@@ -75,6 +77,7 @@ export function SettingsDialog({ onLogout }: { onLogout: () => void }) {
           {tab === 'appearance' && <AppearanceTab />}
           {tab === 'chats' && <ChatsTab />}
           {tab === 'notifications' && <NotificationsTab />}
+          {tab === 'connections' && <ConnectionsTab />}
           {tab === 'accessibility' && <AccessibilityTab />}
         </div>
       </DialogContent>

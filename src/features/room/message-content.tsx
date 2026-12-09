@@ -3,6 +3,7 @@ import { Lock, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { t } from '@/i18n';
+import { transcriptionSupported } from '@/lib/native';
 import { cn } from '@/lib/utils';
 import { AUDIO_KEY, isVoiceMessage, stripReplyFallback } from '@/matrix/event-text';
 import type { EncryptedFile } from '@/matrix/media';
@@ -18,6 +19,7 @@ import {
   VideoContent,
 } from './media-content';
 import { isJumboEmoji, isPollEvent } from './timeline-utils';
+import { VOICE_PLAYER_CLASS, VoiceMessageFrame } from './voice-transcript';
 
 type Content = Record<string, unknown>;
 
@@ -116,16 +118,23 @@ export function MessageContent({
     case MsgType.Audio: {
       const voice = isVoiceMessage(content);
       const audio = content[AUDIO_KEY] as { duration?: number; waveform?: unknown } | undefined;
+      const source = {
+        url: content.url as string | undefined,
+        file: content.file as EncryptedFile | undefined,
+        mimetype: content.info?.mimetype,
+      };
+      const player = (
+        <AudioPlayer
+          {...source}
+          durationMs={content.info?.duration ?? audio?.duration}
+          waveform={audio?.waveform}
+          name={voice ? undefined : (content.filename as string) || (content.body as string) || t('room.audio')}
+          className={voice && transcriptionSupported ? VOICE_PLAYER_CLASS : undefined}
+        />
+      );
       return (
         <>
-          <AudioPlayer
-            url={content.url as string | undefined}
-            file={content.file as EncryptedFile | undefined}
-            mimetype={content.info?.mimetype}
-            durationMs={content.info?.duration ?? audio?.duration}
-            waveform={audio?.waveform}
-            name={voice ? undefined : (content.filename as string) || (content.body as string) || t('room.audio')}
-          />
+          {voice && transcriptionSupported ? <VoiceMessageFrame {...source}>{player}</VoiceMessageFrame> : player}
           {!voice && <Caption content={content} isReply={isReply} />}
         </>
       );

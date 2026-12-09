@@ -4,3 +4,7 @@ src-tauri/target
 src-tauri/gen/schemas
 .DS_Store
 *.log
+services/agent/target
+services/agent/agent.toml
+services/agent/data
+services/agent/.env

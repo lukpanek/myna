@@ -1,0 +1,33 @@
+[package]
+name = "myna-agent"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Personal AI agents for Myna, living on Matrix"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+chrono = "0.4.45"
+chrono-tz = "0.10.4"
+croner = "5.0.1"
+dotenvy = "0.15"
+evalexpr = "14.0.0"
+html2text = "0.17.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+matrix-sdk = { version = "0.20", features = ["markdown"] }
+matrix-sdk-base = "0.20"
+mime = "0.3.18"
+pdf-extract = "0.12.1"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "multipart", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

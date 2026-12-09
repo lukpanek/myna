@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { EmojiPicker } from '@/features/emoji/emoji-picker';
-import { t } from '@/i18n';
+import { appTranscriptionLanguage, TRANSCRIPTION_LANGUAGES } from '@/features/room/transcripts';
+import { getLocale, t } from '@/i18n';
+import { transcriptionSupported } from '@/lib/native';
 import { QUICK_REACTION_COUNT, useSettings } from '@/store/settings';
 import { Row, Section, SwitchRow, TabTitle } from './settings-ui';
 
@@ -38,6 +41,7 @@ export function ChatsTab() {
         />
       </Section>
       <QuickReactionsSection />
+      {transcriptionSupported && <TranscriptionSection />}
       <Section title={t('settings.bridgedChats')}>
         <SwitchRow
           label={t('settings.markBridgeHistoryRead')}
@@ -47,6 +51,42 @@ export function ChatsTab() {
         />
       </Section>
     </>
+  );
+}
+
+function TranscriptionSection() {
+  const language = useSettings((s) => s.transcriptionLanguage);
+  const auto = useSettings((s) => s.autoTranscribe);
+  const set = useSettings((s) => s.set);
+  const names = new Intl.DisplayNames([getLocale()], { type: 'language' });
+  const name = (tag: string) => names.of(tag) ?? tag;
+
+  return (
+    <Section title={t('settings.transcription')} description={t('settings.transcriptionDescription')}>
+      <Row label={t('settings.transcriptionLanguage')}>
+        <Select value={language} onValueChange={(transcriptionLanguage) => set({ transcriptionLanguage })}>
+          <SelectTrigger className="w-64">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">
+              {t('settings.transcriptionLanguageAuto', { language: name(appTranscriptionLanguage()) })}
+            </SelectItem>
+            {TRANSCRIPTION_LANGUAGES.map((tag) => (
+              <SelectItem key={tag} value={tag}>
+                {name(tag)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Row>
+      <SwitchRow
+        label={t('settings.autoTranscribe')}
+        description={t('settings.autoTranscribeDescription')}
+        checked={auto}
+        onCheckedChange={(autoTranscribe) => set({ autoTranscribe })}
+      />
+    </Section>
   );
 }
 

@@ -32,7 +32,7 @@ export const DEFAULT_NOTIFICATION_SOUND: NotificationSoundId = 'lantern';
 const MIN_GAP_MS = 800;
 
 interface Chain {
-  ctx: AudioContext;
+  ctx: BaseAudioContext;
   dry: GainNode;
   /** Long, soft hall. */
   wet: GainNode;
@@ -47,7 +47,7 @@ let chain: Chain | null = null;
 let lastPlayedAt = 0;
 
 /** Decaying stereo noise: a small, soft room. */
-function impulse(ctx: AudioContext, seconds: number): AudioBuffer {
+function impulse(ctx: BaseAudioContext, seconds: number): AudioBuffer {
   const length = Math.floor(ctx.sampleRate * seconds);
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
   for (let c = 0; c < 2; c++) {
@@ -69,7 +69,11 @@ function tapeCurve(drive: number): Float32Array<ArrayBuffer> {
 function getChain(): Chain | null {
   if (chain) return chain;
   if (typeof AudioContext === 'undefined') return null;
-  const ctx = new AudioContext();
+  chain = buildChain(new AudioContext());
+  return chain;
+}
+
+function buildChain(ctx: BaseAudioContext): Chain {
   const master = ctx.createGain();
   const tone = ctx.createBiquadFilter();
   tone.type = 'lowpass';
@@ -88,14 +92,13 @@ function getChain(): Chain | null {
   wet.connect(reverb).connect(tone);
   room.connect(smallRoom).connect(tone);
   tone.connect(limiter).connect(master).connect(ctx.destination);
-  chain = { ctx, dry, wet, room, master, tape: tapeCurve(2.2) };
-  return chain;
+  return { ctx, dry, wet, room, master, tape: tapeCurve(2.2) };
 }
 
 // WebKit keeps an AudioContext suspended until the user interacts with the page.
 function unlock() {
   const c = getChain();
-  if (c?.ctx.state === 'suspended') void c.ctx.resume();
+  if (c?.ctx.state === 'suspended') void (c.ctx as AudioContext).resume();
   if (c?.ctx.state === 'running') {
     document.removeEventListener('pointerdown', unlock);
     document.removeEventListener('keydown', unlock);
@@ -108,7 +111,7 @@ if (typeof document !== 'undefined') {
 
 /** Per-sound output: dry plus hall and room sends, optionally through the lo-fi strip. */
 interface Out {
-  ctx: AudioContext;
+  ctx: BaseAudioContext;
   node: GainNode;
   t: number;
   /** Tape wow & flutter in cents, wired into every oscillator's detune. */
@@ -469,10 +472,64 @@ export async function playNotificationSound(id: CustomSoundId, volume: number, o
   const now = Date.now();
   if (!opts?.preview && now - lastPlayedAt < MIN_GAP_MS) return;
   lastPlayedAt = now;
-  if (c.ctx.state === 'suspended') await c.ctx.resume().catch(() => undefined);
-  // Squared: loudness is perceived roughly logarithmically.
-  c.master.gain.setValueAtTime((Math.max(0, Math.min(100, volume)) / 100) ** 2, c.ctx.currentTime);
+  if (c.ctx.state === 'suspended') await (c.ctx as AudioContext).resume().catch(() => undefined);
+  c.master.gain.setValueAtTime(gain(volume), c.ctx.currentTime);
   recipe.play(output(c, recipe));
+}
+
+/** Squared: loudness is perceived roughly logarithmically. */
+function gain(volume: number): number {
+  return (Math.max(0, Math.min(100, volume)) / 100) ** 2;
+}
+
+const RENDER_RATE = 44100;
+/** Longest tail (glass partials plus the hall) fits with room to spare. */
+const RENDER_SECONDS = 5;
+
+/**
+ * Renders a custom sound to a 16-bit WAV file, so macOS can play it with the
+ * notification itself and mute it under Focus / Do Not Disturb.
+ */
+export async function renderNotificationSound(id: CustomSoundId, volume: number): Promise<Uint8Array | null> {
+  const recipe = RECIPES[id];
+  if (!recipe || typeof OfflineAudioContext === 'undefined') return null;
+  const ctx = new OfflineAudioContext(2, RENDER_RATE * RENDER_SECONDS, RENDER_RATE);
+  const c = buildChain(ctx);
+  c.master.gain.value = gain(volume);
+  recipe.play(output(c, recipe));
+  return wav(await ctx.startRendering());
+}
+
+function wav(buffer: AudioBuffer): Uint8Array {
+  const channels = [buffer.getChannelData(0), buffer.getChannelData(1)];
+  // Drop the silent tail.
+  let frames = buffer.length;
+  while (frames > 0 && channels.every((d) => Math.abs(d[frames - 1]) < 1e-4)) frames--;
+  frames = Math.min(buffer.length, frames + Math.floor(buffer.sampleRate * 0.05));
+  const bytes = frames * 4;
+  const view = new DataView(new ArrayBuffer(44 + bytes));
+  const text = (at: number, s: string) => [...s].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + bytes, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 2, true);
+  view.setUint32(24, buffer.sampleRate, true);
+  view.setUint32(28, buffer.sampleRate * 4, true);
+  view.setUint16(32, 4, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, bytes, true);
+  let at = 44;
+  for (let i = 0; i < frames; i++) {
+    for (const d of channels) {
+      view.setInt16(at, Math.round(Math.max(-1, Math.min(1, d[i])) * 0x7fff), true);
+      at += 2;
+    }
+  }
+  return new Uint8Array(view.buffer);
 }
 
 export function isCustomSound(id: NotificationSoundId): id is CustomSoundId {

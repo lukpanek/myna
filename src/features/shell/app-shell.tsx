@@ -1,9 +1,16 @@
 import { Search } from 'lucide-react';
+import { ClientEvent } from 'matrix-js-sdk';
 import { Logo } from '@/components/logo';
 import { useEffect, useState } from 'react';
 import { attachActivity } from '@/features/activity/activity';
 import { ActivityFeed } from '@/features/activity/activity-feed';
+import { AgentsPage } from '@/features/agents/agents-page';
+import { attachAgentsStore } from '@/features/agents/live-store';
 import { BridgesPage } from '@/features/bridges/bridges-page';
+import { ContactsPage } from '@/features/contacts/contacts-page';
+import { attachContacts, mergeContacts, useContacts } from '@/features/contacts/contacts';
+import { LinkContactDialog } from '@/features/contacts/link-contact-dialog';
+import { PromisesPage } from '@/features/people/promises-page';
 import { CryptoPrompts } from '@/features/crypto/crypto-prompts';
 import { ReminderDialog } from '@/features/later/reminder-dialog';
 import { attachReminders, remindersByRoom, useReminders } from '@/features/later/reminders';
@@ -14,20 +21,21 @@ import { PopoutHost } from '@/features/popout/popout-host';
 import { RoomView } from '@/features/room/room-view';
 import { SettingsDialog } from '@/features/settings/settings-dialog';
 import { ShortcutsDialog } from '@/features/settings/shortcuts-dialog';
-import { t } from '@/i18n';
+import { t, useLocale } from '@/i18n';
 import { useNativeIntegration } from '@/lib/native';
 import { isMac, modKey } from '@/lib/platform';
 import { attachBackfillReader } from '@/matrix/backfill';
 import { attachConnection } from '@/matrix/connection';
 import { useMatrixClient } from '@/matrix/context';
+import { syncLocale } from '@/matrix/people';
 import { attachRoomsStore, useRooms } from '@/matrix/rooms-store';
 import { useSettings } from '@/store/settings';
-import { openSearch, useUi } from '@/store/ui';
+import { isFullPage, openSearch, useUi } from '@/store/ui';
 import { ConnectionBanner } from './connection-banner';
 import { QuickSwitcher } from './quick-switcher';
 import { Rail } from './rail';
 import { RightPanel } from './right-panel';
-import { buildSections, isRoomUnread, roomsForView } from './room-filters';
+import { buildSections, isRoomUnread, listLayout, roomsForView } from './room-filters';
 import { Sidebar } from './sidebar';
 
 export function AppShell({ onLogout }: { onLogout: () => void }) {
@@ -40,8 +48,16 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
   useEffect(() => attachRoomsStore(client), [client]);
   useEffect(() => attachBackfillReader(client), [client]);
   useEffect(() => attachReminders(client), [client]);
+  useEffect(() => attachContacts(client), [client]);
   useEffect(() => attachScheduledSender(client), [client]);
   useEffect(() => attachActivity(client), [client]);
+  useEffect(() => attachAgentsStore(client), [client]);
+  const locale = useLocale();
+  useEffect(() => {
+    // Wait for the first sync: account data is not there before it.
+    if (client.isInitialSyncComplete()) syncLocale(client, locale);
+    else client.once(ClientEvent.Sync, () => syncLocale(client, locale));
+  }, [client, locale]);
   useEffect(() => attachConnection(client), [client]);
   useNativeIntegration();
   useDesktopNotifications();
@@ -50,7 +66,7 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
   // Drop a stale selection (left room, other account) once the list is known.
   const roomKnown = useRooms((s) => (roomId ? !!s.rooms[roomId] : true));
   const ready = useRooms((s) => s.ready);
-  const showRoom = page !== 'bridges' && roomId && (roomKnown || !ready);
+  const showRoom = !isFullPage(page) && roomId && (roomKnown || !ready);
 
   return (
     <div className="flex h-full flex-col bg-rail">
@@ -70,6 +86,12 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
         <div className="flex min-w-0 flex-1 overflow-hidden rounded-tl-lg border-t border-l bg-background">
           {page === 'bridges' ? (
             <BridgesPage />
+          ) : page === 'contacts' ? (
+            <ContactsPage />
+          ) : page === 'promises' ? (
+            <PromisesPage />
+          ) : page === 'agents' ? (
+            <AgentsPage />
           ) : (
             <>
               {page === 'activity' ? <ActivityFeed /> : <Sidebar onNewChat={() => setNewChatOpen(true)} />}
@@ -88,6 +110,7 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
       <ShortcutsDialog />
       <CryptoPrompts />
       <ReminderDialog />
+      <LinkContactDialog />
       <PopoutHost />
     </div>
   );
@@ -110,7 +133,9 @@ function visibleRoomOrder(): string[] {
   const { view, accountByNetwork, unreadOnly, collapsedSections, sidebarTab, roomId } = useUi.getState();
   const accountId = view.kind === 'network' ? (accountByNetwork[view.networkId] ?? null) : null;
   const later = remindersByRoom(useReminders.getState().reminders);
-  const sections = buildSections(roomsForView(useRooms.getState().rooms, view, accountId), unreadOnly, useSettings.getState().groupRooms, sidebarTab, later);
+  let rooms = roomsForView(useRooms.getState().rooms, view, accountId);
+  if (view.kind === 'all') rooms = mergeContacts(rooms, useContacts.getState().contacts).rooms;
+  const sections = buildSections(rooms, unreadOnly, listLayout(useSettings.getState(), view).groupRooms, sidebarTab, later);
   return sections.flatMap((s) =>
     (collapsedSections[s.key] ?? s.defaultCollapsed) ? s.rooms.filter((r) => isRoomUnread(r) || r.roomId === roomId) : s.rooms,
   ).map((r) => r.roomId);
@@ -124,7 +149,7 @@ function useGlobalShortcuts() {
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         ui.setSwitcherOpen(!ui.switcherOpen);
-      } else if (mod && e.key.toLowerCase() === 'f' && ui.page !== 'bridges') {
+      } else if (mod && e.key.toLowerCase() === 'f' && !isFullPage(ui.page)) {
         // ⌘F: search the open chat, ⌘⇧F: search all chats.
         e.preventDefault();
         openSearch(e.shiftKey ? 'all' : undefined);

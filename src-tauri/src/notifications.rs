@@ -11,6 +11,36 @@
 //! `com.apple.developer.usernotifications.communication` entitlement (and so a
 //! provisioning profile); without it the chat avatar comes along as an image
 //! attachment on the right instead. Images are read from the `media://` cache.
+//!
+//! A click on a notification brings the main window forward and emits
+//! [`CLICK_EVENT`] with the chat and message it was about.
+//!
+//! Custom sounds are rendered by the frontend and installed into `~/Library/Sounds`,
+//! so macOS plays them with the notification and mutes them under Focus.
+
+/// Frontend event with [`Click`]: open that chat at that message.
+pub const CLICK_EVENT: &str = "notification-click";
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Click {
+  room_id: String,
+  event_id: Option<String>,
+}
+
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Lets notification clicks reach the frontend. Call once from `setup`.
+pub fn init(app: &tauri::AppHandle) {
+  let _ = APP.set(app.clone());
+}
+
+fn clicked(click: Click) {
+  use tauri::Emitter;
+  let Some(app) = APP.get() else { return };
+  crate::window::show_main(app);
+  let _ = app.emit(CLICK_EVENT, click);
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -21,14 +51,15 @@ mod mac {
   use objc2::rc::Retained;
   use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
   use objc2::{define_class, msg_send, AllocAnyThread};
-  use objc2_foundation::{ns_string, NSArray, NSBundle, NSData, NSError, NSString, NSURL};
+  use objc2_foundation::{ns_string, NSArray, NSBundle, NSData, NSDictionary, NSError, NSString, NSURL};
   use objc2_intents::{
     INImage, INInteraction, INInteractionDirection, INOutgoingMessageType, INPerson, INPersonHandle,
     INPersonHandleType, INSendMessageIntent, INSpeakableString,
   };
   use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAttachment,
-    UNNotificationContent, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationSound,
+    UNNotificationContent, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+    UNNotificationSound,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
   };
 
@@ -53,8 +84,33 @@ mod mac {
           | UNNotificationPresentationOptions::List
           | UNNotificationPresentationOptions::Sound,));
       }
+
+      #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+      fn did_receive(
+        &self,
+        _center: &UNUserNotificationCenter,
+        response: &UNNotificationResponse,
+        handler: &block2::DynBlock<dyn Fn()>,
+      ) {
+        let info = response.notification().request().content().userInfo();
+        // SAFETY: `show` stores only string keys and values.
+        let info = unsafe { Retained::cast_unchecked::<NSDictionary<NSString, NSString>>(info) };
+        let get = |key: &NSString| info.objectForKey(key).map(|v| v.to_string());
+        match get(ns_string!(ROOM_KEY)) {
+          Some(room_id) => super::clicked(super::Click { room_id, event_id: get(ns_string!(EVENT_KEY)) }),
+          None => {
+            if let Some(app) = super::APP.get() {
+              crate::window::show_main(app);
+            }
+          }
+        }
+        handler.call(());
+      }
     }
   );
+
+  const ROOM_KEY: &str = "roomId";
+  const EVENT_KEY: &str = "eventId";
 
   impl Delegate {
     fn new() -> Retained<Self> {
@@ -108,8 +164,12 @@ mod mac {
     pub title: String,
     pub body: String,
     pub sound: bool,
-    /// Room id: groups notifications per chat.
+    /// File in `~/Library/Sounds`; `None` = the system default.
+    pub sound_file: Option<String>,
+    /// Room id: groups notifications per chat and is opened on click.
     pub group: Option<String>,
+    /// Message to jump to on click.
+    pub event_id: Option<String>,
     /// Chat avatar.
     pub image: Option<Image>,
     pub sender: Option<Sender>,
@@ -129,10 +189,24 @@ mod mac {
     content.setTitle(&NSString::from_str(&n.title));
     content.setBody(&NSString::from_str(&n.body));
     if n.sound {
-      content.setSound(Some(&UNNotificationSound::defaultSound()));
+      let sound = match &n.sound_file {
+        Some(file) => UNNotificationSound::soundNamed(&NSString::from_str(file)),
+        None => UNNotificationSound::defaultSound(),
+      };
+      content.setSound(Some(&sound));
     }
     if let Some(group) = &n.group {
       content.setThreadIdentifier(&NSString::from_str(group));
+      let mut keys = vec![ns_string!(ROOM_KEY)];
+      let mut values = vec![NSString::from_str(group)];
+      if let Some(event_id) = &n.event_id {
+        keys.push(ns_string!(EVENT_KEY));
+        values.push(NSString::from_str(event_id));
+      }
+      let values: Vec<&NSString> = values.iter().map(|v| &**v).collect();
+      let info = NSDictionary::from_slices(&keys, &values);
+      // SAFETY: a string dictionary is a valid property list for `userInfo`.
+      unsafe { content.setUserInfo(Retained::cast_unchecked::<NSDictionary>(info).as_ref()) };
     }
     let communication = n.sender.as_ref().and_then(|sender| communication(&content, &n, sender));
     let content: Retained<UNNotificationContent> = match communication {
@@ -279,7 +353,9 @@ pub async fn native_notify(
   title: String,
   body: String,
   sound: bool,
+  sound_file: Option<String>,
   group: Option<String>,
+  event_id: Option<String>,
   image: Option<String>,
   sender: Option<NotifySender>,
 ) -> Result<bool, ()> {
@@ -304,9 +380,52 @@ pub async fn native_notify(
       }),
       None => None,
     };
-    mac::show(mac::Notice { title, body, sound, group, image, sender });
+    mac::show(mac::Notice { title, body, sound, sound_file, group, event_id, image, sender });
     return Ok(true);
   }
-  let _ = (media, title, body, sound, group, image, sender);
+  let _ = (media, title, body, sound, sound_file, group, event_id, image, sender);
+  Ok(false)
+}
+
+/// Prefix of installed sound files; older renders (other sound, other volume) are removed.
+const SOUND_PREFIX: &str = "myna-";
+
+/// Saves a rendered WAV (raw body, file name in `x-name`) to `~/Library/Sounds`
+/// for [`native_notify`]'s `sound_file`. `false` = the native path is unavailable.
+#[tauri::command]
+pub async fn install_notification_sound(request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+  #[cfg(target_os = "macos")]
+  if mac::available() {
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+      return Err("expected a raw WAV body".into());
+    };
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let valid = name.starts_with(SOUND_PREFIX)
+      && name.ends_with(".wav")
+      && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !valid {
+      return Err(format!("invalid sound name: {name}"));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let dir = std::path::Path::new(&home).join("Library/Sounds");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    if !path.exists() {
+      let tmp = dir.join(format!(".{name}.tmp"));
+      std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
+      std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    }
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+      for entry in entries.flatten() {
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with(SOUND_PREFIX) && file.ends_with(".wav") && file != name {
+          let _ = std::fs::remove_file(entry.path());
+        }
+      }
+    }
+    return Ok(true);
+  }
+  let _ = request;
   Ok(false)
 }

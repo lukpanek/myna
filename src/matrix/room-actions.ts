@@ -1,16 +1,37 @@
-import { EventType, KnownMembership, MatrixError, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  EventType,
+  KnownMembership,
+  MatrixError,
+  type MatrixClient,
+  type MatrixEvent,
+  NotificationCountType,
+  ReceiptType,
+  type Room,
+} from 'matrix-js-sdk';
 import { getBridgeInfo } from './bridge';
 import { isMessageEvent } from './event-text';
 
-/** Sends a read receipt for the newest event and clears a manual "unread" mark. */
+const isSent = (e: MatrixEvent | null | undefined): e is MatrixEvent =>
+  !!e && !e.isSending() && !!e.getId() && !e.getId()!.startsWith('~');
+
+/**
+ * Sends a read receipt for the newest event and clears a manual "unread" mark. The receipt is
+ * unthreaded and goes to the newest event of the room or any of its threads: a main-timeline
+ * receipt leaves thread replies counted (the badge stays on), an unthreaded one covers every thread.
+ */
 export async function markRoomRead(client: MatrixClient, room: Room): Promise<void> {
   const events = room.getLiveTimeline().getEvents();
-  const last = [...events].reverse().find((e) => !e.isSending() && e.getId() && !e.getId()!.startsWith('~'));
+  let last = [...events].reverse().find(isSent);
+  for (const thread of room.getThreads()) {
+    const reply = thread.replyToEvent;
+    if (isSent(reply) && (!last || reply.getTs() > last.getTs())) last = reply;
+  }
   if (room.getAccountData('m.marked_unread')?.getContent().unread) {
     await client.setRoomAccountData(room.roomId, 'm.marked_unread' as never, { unread: false } as never);
   }
-  if (last && !room.hasUserReadEvent(client.getSafeUserId(), last.getId()!)) {
-    await client.sendReadReceipt(last);
+  const counted = room.getUnreadNotificationCount(NotificationCountType.Total) > 0;
+  if (last && (counted || !room.hasUserReadEvent(client.getSafeUserId(), last.getId()!))) {
+    await client.sendReadReceipt(last, ReceiptType.Read, true);
   }
 }
 
@@ -95,7 +116,8 @@ export async function leaveRooms(
   onProgress?.(roomIds.length, roomIds.length);
 }
 
-async function withRateLimit<T>(fn: () => Promise<T>, attempts = 5): Promise<T> {
+/** Retries `fn` on 429, waiting as long as the server asks. */
+export async function withRateLimit<T>(fn: () => Promise<T>, attempts = 5): Promise<T> {
   for (let i = 1; ; i++) {
     try {
       return await fn();

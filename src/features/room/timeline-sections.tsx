@@ -1,4 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { Sparkles } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useState } from 'react';
 import {
   ContextMenu,
@@ -14,10 +15,20 @@ import { getMessageActions, renderActions } from './message-actions';
 import { MessageRow } from './message-row';
 import type { DaySection } from './timeline-utils';
 
-export function NewDivider() {
+export function NewDivider({ onSummarize }: { onSummarize?: () => void }) {
   return (
     <div data-new-divider className="my-1 flex items-center gap-2 px-5" aria-label={t('room.newMessages')}>
       <div className="h-px flex-1 bg-unread" />
+      {onSummarize && (
+        <button
+          type="button"
+          onClick={onSummarize}
+          className="flex items-center gap-1 rounded-full px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <Sparkles className="size-3" />
+          {t('room.summarize')}
+        </button>
+      )}
       <span className="text-[11px] font-semibold text-unread">{t('room.newDivider')}</span>
     </div>
   );
@@ -27,10 +38,13 @@ export function TimelineSections({
   room,
   sections,
   highlightId,
+  onSummarize,
 }: {
   room: Room;
   sections: DaySection[];
   highlightId: string | null;
+  /** Offers a summary of the unread messages at the "New" divider. */
+  onSummarize?: () => void;
 }) {
   return sections.map((section) => (
     <section key={section.key} className="relative">
@@ -43,7 +57,7 @@ export function TimelineSections({
       </div>
       {section.items.map((item) =>
         item.kind === 'new' ? (
-          <NewDivider key={item.key} />
+          <NewDivider key={item.key} onSummarize={onSummarize} />
         ) : (
           <MessageRow
             key={item.key}

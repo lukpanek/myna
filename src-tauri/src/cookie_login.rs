@@ -1,16 +1,25 @@
-//! Cookie-based bridge logins (Meta, Google Messages, …): the user signs in to the
+//! Cookie-based bridge logins (Meta, Google Messages, Slack, …): the user signs in to the
 //! network's website in a separate window and we read the resulting cookies,
-//! including HttpOnly ones that page script cannot see.
+//! including HttpOnly ones that page script cannot see. Bridges may also send an
+//! `extract_js` script whose promise resolves with values the page holds (Slack's
+//! `xoxc-` token, a CAPTCHA token).
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+  collections::HashMap,
+  sync::{Arc, Mutex},
+  time::Duration,
+};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const DEFAULT_USER_AGENT: &str =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 const LABEL: &str = "cookie-login";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The extract script reports its result by navigating here; the navigation is
+/// intercepted and blocked, so the page never gets access to Tauri IPC.
+const RESULT_HOST: &str = "myna-cookie-login.invalid";
 
 #[derive(Deserialize)]
 pub struct CookieSpec {
@@ -18,16 +27,27 @@ pub struct CookieSpec {
   domain: Option<String>,
 }
 
-/// Opens the login window and resolves with `name -> value` once every requested
-/// cookie exists, or `None` when the user closes the window.
+#[derive(Serialize)]
+pub struct CookieLoginResult {
+  /// Cookie name -> value.
+  cookies: HashMap<String, String>,
+  /// Keys of the object the extract script resolved with (string values only).
+  extracted: HashMap<String, String>,
+}
+
+type Extracted = Arc<Mutex<Option<HashMap<String, String>>>>;
+
+/// Opens the login window and resolves once every requested cookie exists and the
+/// extract script (if any) has resolved, or with `None` when the user closes the window.
 #[tauri::command]
 pub async fn open_cookie_login<R: Runtime>(
   app: AppHandle<R>,
   url: String,
   user_agent: Option<String>,
   cookies: Vec<CookieSpec>,
+  extract_js: Option<String>,
   title: String,
-) -> Result<Option<HashMap<String, String>>, String> {
+) -> Result<Option<CookieLoginResult>, String> {
   if let Some(existing) = app.get_webview_window(LABEL) {
     let _ = existing.unminimize();
     let _ = existing.set_focus();
@@ -37,7 +57,8 @@ pub async fn open_cookie_login<R: Runtime>(
   if !matches!(start.scheme(), "https" | "http") {
     return Err("invalid_login_url".into());
   }
-  if cookies.is_empty() {
+  let extract_js = extract_js.filter(|js| !js.trim().is_empty());
+  if cookies.is_empty() && extract_js.is_none() {
     return Err("no_cookies".into());
   }
 
@@ -51,6 +72,19 @@ pub async fn open_cookie_login<R: Runtime>(
   // Meta and Google reject the default embedded-webview user agent, so fall back to desktop Chrome.
   let ua = user_agent.as_deref().filter(|ua| !ua.is_empty()).unwrap_or(DEFAULT_USER_AGENT);
   builder = builder.user_agent(ua);
+  let extracted: Extracted = Arc::default();
+  if let Some(js) = &extract_js {
+    let sink = extracted.clone();
+    builder = builder.initialization_script(extract_script(js)).on_navigation(move |url| {
+      if url.host_str() != Some(RESULT_HOST) {
+        return true;
+      }
+      if let Some(values) = parse_result(url) {
+        *sink.lock().unwrap() = Some(values);
+      }
+      false
+    });
+  }
   let window = builder.build().map_err(|e| format!("login_window_failed: {e}"))?;
 
   let urls = lookup_urls(&start, &cookies);
@@ -66,12 +100,56 @@ pub async fn open_cookie_login<R: Runtime>(
     let found = tauri::async_runtime::spawn_blocking(move || read_cookies(&reader, &urls))
       .await
       .map_err(|e| e.to_string())?;
-    if let Some(values) = match_cookies(&cookies, &found) {
-      let _ = window.close();
-      focus_main(&app);
-      return Ok(Some(values));
-    }
+    let Some(values) = match_cookies(&cookies, &found) else { continue };
+    let extracted = match &extract_js {
+      None => HashMap::new(),
+      Some(_) => match extracted.lock().unwrap().clone() {
+        Some(extracted) => extracted,
+        None => continue,
+      },
+    };
+    let _ = window.close();
+    focus_main(&app);
+    return Ok(Some(CookieLoginResult { cookies: values, extracted }));
   }
+}
+
+/// Runs the bridge's script (an expression evaluating to a promise) once the DOM is
+/// there, on every page load of the main frame, and reports what it resolves with.
+fn extract_script(js: &str) -> String {
+  let expr = js.trim().trim_end_matches(';');
+  format!(
+    r#"(() => {{
+  if (window.top !== window) return;
+  const run = () => {{
+    Promise.resolve()
+      .then(() => ({expr}
+      ))
+      .then(
+        (result) => {{
+          location.href = 'https://{RESULT_HOST}/?data=' + encodeURIComponent(JSON.stringify(result ?? {{}}));
+        }},
+        (err) => console.error('[myna] extract_js failed', err),
+      );
+  }};
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, {{ once: true }});
+  else run();
+}})();"#
+  )
+}
+
+fn parse_result(url: &Url) -> Option<HashMap<String, String>> {
+  let (_, data) = url.query_pairs().find(|(key, _)| key == "data")?;
+  let serde_json::Value::Object(map) = serde_json::from_str(&data).ok()? else { return None };
+  Some(
+    map
+      .into_iter()
+      .filter_map(|(key, value)| match value {
+        serde_json::Value::String(s) if !s.is_empty() => Some((key, s)),
+        _ => None,
+      })
+      .collect(),
+  )
 }
 
 /// The start page plus each requested cookie domain, since `cookies_for_url` only

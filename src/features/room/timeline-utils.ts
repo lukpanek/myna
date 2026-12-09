@@ -186,6 +186,7 @@ export function buildSections(events: MatrixEvent[], opts: BuildOptions): DaySec
   let prev: EventItem | null = null;
   let markerPassed = !newAfterId;
   let newInserted = false;
+  const sectionKeys = new Set<string>();
 
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
@@ -197,7 +198,13 @@ export function buildSections(events: MatrixEvent[], opts: BuildOptions): DaySec
 
     const ts = event.getTs();
     if (!section || !isSameDay(section.ts, ts)) {
-      section = { key: `day-${ts}-${i}`, ts, items: [] };
+      // Keyed by the calendar day, not by index/first event: backfill prepends events, and a key
+      // change remounts every row in the section (images flash, media state resets).
+      const day = new Date(ts).toDateString();
+      let key = `day-${day}`;
+      for (let n = 2; sectionKeys.has(key); n++) key = `day-${day}-${n}`;
+      sectionKeys.add(key);
+      section = { key, ts, items: [] };
       sections.push(section);
       prev = null;
     }

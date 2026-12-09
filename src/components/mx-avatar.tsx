@@ -5,9 +5,10 @@ import { announcedNetworkName, networkColor } from '@/matrix/bridge';
 import { useThumbnail } from '@/matrix/media';
 import { type NetworkIconChoice, useSettings } from '@/store/settings';
 
-const FALLBACK_COLORS = ['#e8590c', '#2f9e44', '#1971c2', '#9c36b5', '#c2255c', '#0c8599', '#5f3dc4', '#e67700'];
+/** Fallback avatar colors; agent avatars (features/agents) use the same set. */
+export const FALLBACK_COLORS = ['#e8590c', '#2f9e44', '#1971c2', '#9c36b5', '#c2255c', '#0c8599', '#5f3dc4', '#e67700'];
 
-function colorFor(seed: string): string {
+export function colorFor(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
   return FALLBACK_COLORS[Math.abs(hash) % FALLBACK_COLORS.length];
@@ -163,6 +164,7 @@ export function PlatformTile({
   title?: string;
 }) {
   const fg = glyphColor(platform.color);
+  const glyph = platform.glyph ?? platform.name.slice(0, 1);
   return (
     <span
       title={title ?? platform.name}
@@ -174,8 +176,8 @@ export function PlatformTile({
           <path d={platform.path} />
         </svg>
       ) : (
-        <span className="leading-none font-bold" style={{ fontSize: size * (platform.glyph!.length > 1 ? 0.42 : 0.6) }}>
-          {platform.glyph}
+        <span className="leading-none font-bold" style={{ fontSize: size * (glyph.length > 1 ? 0.42 : 0.6) }}>
+          {glyph}
         </span>
       )}
     </span>

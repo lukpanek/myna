@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Hash, MessagesSquare, Pencil, Plug, Settings, Trash2 } from 'lucide-react';
+import { Bell, CheckCheck, Contact, Handshake, Hash, MessagesSquare, Pencil, Plug, Settings, Trash2 } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { activityBadge, useActivity } from '@/features/activity/activity';
+import { AgentsRailIcon } from '@/features/agents/agents-page';
 import { NetworkIconDialog, type NetworkIconTarget } from '@/features/bridges/network-icon-dialog';
 import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -19,6 +20,7 @@ import { useMatrixClient } from '@/matrix/context';
 import { markRoomsRead } from '@/matrix/room-actions';
 import { useRooms } from '@/matrix/rooms-store';
 import { type View, useUi, viewKey } from '@/store/ui';
+import { NetworkLayoutMenu } from './network-layout-menu';
 import { RemoveSpaceDialog, type RemoveTarget } from './remove-space-dialog';
 import { isRoomUnread, roomsForView, unreadTotals } from './room-filters';
 import { UserMenu } from './user-menu';
@@ -90,6 +92,9 @@ export function Rail({ onLogout }: { onLogout: () => void }) {
       >
         <Bell className="size-5" />
       </RailItem>
+      <RailItem label={t('agents.pageTitle')} active={page === 'agents'} onClick={() => setPage('agents')}>
+        <AgentsRailIcon />
+      </RailItem>
 
       <div className="my-1 h-px w-8 bg-border" />
 
@@ -110,6 +115,7 @@ export function Rail({ onLogout }: { onLogout: () => void }) {
                   <Pencil />
                   {t('bridges.editNetwork')}
                 </ContextMenuItem>
+                <NetworkLayoutMenu networkId={n.id} />
                 <ViewMenuItems
                   onMarkRead={() => void markViewRead({ kind: 'network', networkId: n.id })}
                   onRemove={() => setRemoveTarget({ view: { kind: 'network', networkId: n.id }, name: n.name })}
@@ -153,6 +159,12 @@ export function Rail({ onLogout }: { onLogout: () => void }) {
         ))}
       </div>
 
+      <RailItem label={t('contacts.pageTitle')} active={page === 'contacts'} onClick={() => setPage('contacts')}>
+        <Contact className="size-5" />
+      </RailItem>
+      <RailItem label={t('people.pageTitle')} active={page === 'promises'} onClick={() => setPage('promises')}>
+        <Handshake className="size-5" />
+      </RailItem>
       <RailItem label={t('shell.linkedAccounts')} active={page === 'bridges'} onClick={() => setPage('bridges')}>
         <Plug className="size-5" />
       </RailItem>

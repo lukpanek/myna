@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Star } from 'lucide-react';
+import { AlarmClock, BellOff, Hash, Lock, Star } from 'lucide-react';
 import { memo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { toast } from 'sonner';
-import { MxAvatar } from '@/components/mx-avatar';
+import { MxAvatar, NetworkIcon } from '@/components/mx-avatar';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,32 +23,39 @@ import { formatListTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useMatrixClient } from '@/matrix/context';
 import { NOTIFY_LEVELS, type NotifyLevel, notifyLevelLabel, setNotifyLevel } from '@/matrix/push-rules';
-import { leaveRoom, markRoomRead, markRoomUnread, roomPermalink, toggleRoomTag } from '@/matrix/room-actions';
+import { leaveRoom, markRoomRead, markRoomsRead, markRoomUnread, roomPermalink, toggleRoomTag } from '@/matrix/room-actions';
 import type { RoomReader, RoomSummary } from '@/matrix/rooms-store';
 import { type ListDensity, useSettings } from '@/store/settings';
-import { isRoomUnread } from './room-filters';
+import { useUi } from '@/store/ui';
+import { channelName, isRoomUnread } from './room-filters';
 
 interface RoomRowProps {
   room: RoomSummary;
   selected: boolean;
   density: ListDensity;
+  /** Avatar (or channel icon) at the start of the row. */
+  showIcon: boolean;
   showNetwork: boolean;
   /** Time of the pending reminder for this chat. */
   reminderAt?: number;
+  /** Slack-like channel: `#` (or a lock when private) instead of the avatar. */
+  channel?: boolean;
+  /** Linked DMs merged into this row (contact), newest first; `room` is their merged summary. */
+  linked?: RoomSummary[];
   onOpen: (roomId: string) => void;
 }
 
-export const RoomRow = memo(function RoomRow({ room, selected, density, showNetwork, reminderAt, onOpen }: RoomRowProps) {
-  const showRoomIcons = useSettings((s) => s.showRoomIcons);
+export const RoomRow = memo(function RoomRow({ room, selected, density, showIcon, showNetwork, reminderAt, channel, linked, onOpen }: RoomRowProps) {
   const showReadReceipts = useSettings((s) => s.showReadReceipts);
   const unread = isRoomUnread(room);
   const muted = room.notifyLevel === 'mute';
   const badge = room.isDm ? room.unreadCount : room.highlightCount;
   const compact = density === 'compact';
-  const network = showNetwork && room.bridge ? { id: room.bridge.networkId, avatarMxc: room.bridge.networkAvatar } : null;
+  const network = showNetwork && room.bridge && !linked ? { id: room.bridge.networkId, avatarMxc: room.bridge.networkAvatar } : null;
+  const channelInfo = channel ? channelName(room) : null;
 
   return (
-    <RoomContextMenu room={room}>
+    <RoomContextMenu room={room} linked={linked}>
       <button
         onClick={() => onOpen(room.roomId)}
         className={cn(
@@ -60,7 +67,8 @@ export const RoomRow = memo(function RoomRow({ room, selected, density, showNetw
           muted && !selected && 'opacity-55',
         )}
       >
-        {showRoomIcons && <MxAvatar
+        {showIcon && channelInfo && <ChannelIcon private={channelInfo.private} compact={compact} />}
+        {showIcon && !channelInfo && <MxAvatar
           mxc={room.avatarMxc}
           name={room.name}
           seed={room.dmUserId ?? room.roomId}
@@ -71,8 +79,9 @@ export const RoomRow = memo(function RoomRow({ room, selected, density, showNetw
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className={cn('truncate', unread && !muted ? 'font-semibold text-foreground' : 'font-normal')}>
-              {room.name}
+              {channelInfo?.name ?? room.name}
             </span>
+            {linked && <LinkedNetworks rooms={linked} />}
             {room.favourite && !compact && <Star className="size-3 shrink-0 fill-current opacity-50" />}
             {muted && <BellOff className="size-3 shrink-0 opacity-60" />}
             {reminderAt !== undefined && (
@@ -121,6 +130,38 @@ export const RoomRow = memo(function RoomRow({ room, selected, density, showNetw
   );
 });
 
+/** Networks of a contact's chats, one small logo each. */
+function LinkedNetworks({ rooms }: { rooms: RoomSummary[] }) {
+  const seen = new Set<string>();
+  const networks = rooms.flatMap((r) => {
+    const id = r.bridge?.networkId ?? 'matrix';
+    if (seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, avatarMxc: r.bridge?.networkAvatar, name: r.bridge?.networkName ?? 'Matrix' }];
+  });
+  return (
+    <span className="flex shrink-0 items-center gap-0.5" title={networks.map((n) => n.name).join(', ')}>
+      {networks.map((n) => (
+        <NetworkIcon key={n.id} networkId={n.id} avatarMxc={n.avatarMxc} name={n.name} size={13} />
+      ))}
+    </span>
+  );
+}
+
+function ChannelIcon({ private: isPrivate, compact }: { private: boolean; compact: boolean }) {
+  const Icon = isPrivate ? Lock : Hash;
+  return (
+    <span
+      className={cn(
+        'flex shrink-0 items-center justify-center text-muted-foreground',
+        compact ? 'size-5' : 'size-9 rounded-lg bg-sidebar-accent',
+      )}
+    >
+      <Icon className={isPrivate ? 'size-3.5' : 'size-4'} />
+    </span>
+  );
+}
+
 /** Messenger-style "seen": the first reader's avatar, then +N for the rest. */
 function SeenBy({ readers }: { readers: RoomReader[] }) {
   const [first] = readers;
@@ -146,17 +187,22 @@ function CountBadge({ count }: { count: number }) {
   );
 }
 
-function RoomContextMenu({ room, children }: { room: RoomSummary; children: React.ReactNode }) {
+function RoomContextMenu({ room, linked, children }: { room: RoomSummary; linked?: RoomSummary[]; children: React.ReactNode }) {
   const client = useMatrixClient();
   const sdkRoom = () => client.getRoom(room.roomId);
   const run = (fn: () => Promise<unknown>, error: string) => fn().catch(() => toast.error(error));
+  const markRead = linked
+    ? () => markRoomsRead(client, linked.map((r) => r.roomId)).then((failed) => {
+        if (failed > 0) throw new Error('mark read');
+      })
+    : () => markRoomRead(client, sdkRoom()!);
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-56">
         {isRoomUnread(room) ? (
-          <ContextMenuItem onSelect={() => run(() => markRoomRead(client, sdkRoom()!), t('shell.markFailed'))}>
+          <ContextMenuItem onSelect={() => run(markRead, t('shell.markFailed'))}>
             {t('shell.markRead')}
           </ContextMenuItem>
         ) : (
@@ -175,6 +221,7 @@ function RoomContextMenu({ room, children }: { room: RoomSummary; children: Reac
           {room.lowPriority ? t('shell.removeLowPriority') : t('shell.sectionLowPriority')}
         </ContextMenuItem>
         {room.membership === 'join' && <ReminderItems roomId={room.roomId} />}
+        {linked && <LinkedItems linked={linked} />}
         <ContextMenuSub>
           <ContextMenuSubTrigger>{t('shell.notifications')}</ContextMenuSubTrigger>
           <ContextMenuSubContent className="w-48">
@@ -228,6 +275,22 @@ function ReminderItems({ roomId }: { roomId: string }) {
           onSelect={() => void removeReminder(client, r.id).catch(() => toast.error(t('later.reminderSaveFailed')))}
         >
           {t('later.cancelReminder', { when: formatWhen(r.at) })}
+        </ContextMenuItem>
+      ))}
+    </>
+  );
+}
+
+/** Merged row: open one chat of the contact. Linking itself lives on the Kontakty page. */
+function LinkedItems({ linked }: { linked: RoomSummary[] }) {
+  const openRoom = useUi((s) => s.openRoom);
+  return (
+    <>
+      <ContextMenuSeparator />
+      {linked.map((r) => (
+        <ContextMenuItem key={r.roomId} onSelect={() => openRoom(r.roomId)}>
+          {r.bridge && <NetworkIcon networkId={r.bridge.networkId} avatarMxc={r.bridge.networkAvatar} name={r.bridge.networkName} size={16} />}
+          {t('contacts.openOn', { network: r.bridge?.networkName ?? 'Matrix' })}
         </ContextMenuItem>
       ))}
     </>

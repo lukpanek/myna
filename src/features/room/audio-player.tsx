@@ -42,9 +42,10 @@ interface AudioPlayerProps {
   waveform?: unknown;
   /** Shown above the waveform for regular audio files. */
   name?: string;
+  className?: string;
 }
 
-export function AudioPlayer({ url, file, mimetype, durationMs, waveform, name }: AudioPlayerProps) {
+export function AudioPlayer({ url, file, mimetype, durationMs, waveform, name, className }: AudioPlayerProps) {
   // Media is only fetched once the user presses play.
   const [activated, setActivated] = useState(false);
   const src = useMediaSrc(activated && !file ? url : undefined, activated ? file : undefined, mimetype);
@@ -123,7 +124,12 @@ export function AudioPlayer({ url, file, mimetype, durationMs, waveform, name }:
   const loading = activated && !src;
 
   return (
-    <div className="flex w-[320px] max-w-full items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2">
+    <div
+      className={cn(
+        'flex w-[320px] max-w-full items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2',
+        className,
+      )}
+    >
       <audio
         ref={audioRef}
         src={src}
